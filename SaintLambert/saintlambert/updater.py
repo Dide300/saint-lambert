@@ -142,7 +142,8 @@ def _extract_rules(blob: bytes) -> bytes:
         return z.read(names[0])
 
 
-_RULE_START = re.compile(r"^\s*((private|global)\s+)*rule\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+# [ \t]* et non \s* : \s avalerait les lignes vides au-dessus de la règle et fausserait son numéro de ligne
+_RULE_START = re.compile(r"^[ \t]*((private|global)[ \t]+)*rule[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.M)
 
 
 def compile_tolerant(text: str, max_drops: int = 300):
@@ -170,10 +171,11 @@ def compile_tolerant(text: str, max_drops: int = 300):
             if f:
                 token = re.compile(r"\." + re.escape(f.group(1)) + r"\b")
                 to_drop |= {b for b in bounds if token.search("\n".join(lines[b[0]:b[1]]))}
-            keep, removed = [], []
+            removed = []
             for st, en in bounds:
                 if (st, en) in to_drop:
-                    removed.append(_RULE_START.match(lines[st]).group(3))
+                    m_name = _RULE_START.match(lines[st])
+                    removed.append(m_name.group(3) if m_name else f"ligne {st + 1}")
             drop_lines = set()
             for st, en in to_drop:
                 drop_lines.update(range(st, en))

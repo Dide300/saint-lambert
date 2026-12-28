@@ -11,9 +11,9 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.3.2** installée (28/12, 17:23). **1.3.3** prête à publier |
+| Saint-Lambert | **1.3.3** installée (28/12, 17:33). **1.3.4** prête à publier |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
-| Règles YARA | 8 règles maison + YARA-Forge « core » (~5 090 règles). ⚠ Defender supprimait le fichier depuis le 19/12 (corrigé en 1.3.2), puis paquet du 27/12 incompatible (corrigé en 1.3.3) |
+| Règles YARA | 8 règles maison + YARA-Forge « core » (~5 090 règles). ⚠ Defender supprimait le fichier depuis le 19/12 (corrigé en 1.3.2), puis paquet du 27/12 incompatible (corrigé en 1.3.4) |
 | Mises à jour automatiques | Actives : dépôt `Dide300/saint-lambert`, vérification quotidienne |
 | Webcam | Jamais utilisée depuis la réinstallation de Windows. Prévu : la désactiver (Réglages → Caméra et micro) |
 
@@ -21,9 +21,14 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ## Historique des versions
 
+### 1.3.4 — 28/12/2026
+- **Bug de la 1.3.3** : le repérage du début des règles échouait quand une ligne vide les précède, ce qui est le cas dans le vrai paquet (`'NoneType' object has no attribute 'group'`). Corrigé, avec un test reprenant la mise en page réelle de YARA-Forge.
+- **Validé sur le vrai paquet YARA-Forge du 27/12** (171 607 lignes, 5 091 règles), téléchargé dans l'environnement Linux isolé du PC. En simulant la version Windows de YARA, 26 règles sont écartées (vérification de certificats : Netwalker, Nefilim, Redline, outils RMM…) et **5 065 sont gardées**, en environ 11 s en arrière-plan.
+- Leçon : tester sur le vrai paquet avant de publier, pas seulement sur un exemple simplifié.
+
 ### 1.3.3 — 28/12/2026
 - **Règles YARA-Forge du 27/12 rejetées en bloc** : une fois Defender hors de cause, la vraie erreur est apparue (`invalid field name "number_of_signatures"`). Certaines règles vérifient les signatures numériques des programmes, une fonction absente de la version Windows de yara-python. Une seule règle incompatible faisait rejeter les ~5 090 règles.
-- Désormais, les règles incompatibles sont **écartées** (toutes celles qui utilisent le même champ, d'un coup), et les autres sont gardées. Le nombre de règles écartées est noté dans le journal.
+- Désormais (fonctionne à partir de la 1.3.4), les règles incompatibles sont **écartées** (toutes celles qui utilisent le même champ, d'un coup), et les autres sont gardées. Le nombre de règles écartées est noté dans le journal.
 - Vérifié : la 1.3.2 n'a déclenché **aucune** nouvelle détection Defender. La 12e détection (17:21) venait du dernier essai de la 1.3.1.
 
 ### 1.3.2 — 28/12/2026

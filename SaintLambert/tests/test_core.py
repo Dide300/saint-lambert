@@ -229,3 +229,47 @@ def test_incompatible_rules_dropped():
     assert sorted(dropped) == ["Cassee", "Cassee2"]
     assert sorted(r.identifier for r in compiled) == ["Bonne1", "Bonne2"]
     assert "Bonne2" in cleaned and "Cassee" not in cleaned
+
+
+def test_incompatible_rules_realistic_layout():
+    # Mise en page proche de YARA-Forge : en-tête, lignes vides, indentation, accolade sur sa propre ligne
+    text = '''/*
+ * YARA-Forge core
+ */
+import "pe"
+import "math"
+
+rule SIGNATURE_BASE_Bonne : FILE {
+   meta:
+      description = "ok"
+      score = 75
+   strings:
+      $a = "BONNE-UN" ascii
+   condition:
+      $a
+}
+
+
+rule ELASTIC_Cassee : FILE
+{
+   meta:
+      score = 80
+   condition:
+      uint16(0) == 0x5a4d and pe.number_of_signatures_absent == 0
+}
+
+   private rule Aide
+{
+   condition: true
+}
+
+rule DITEKSHEN_Cassee_aussi {
+   condition:
+      for any i in (0 .. pe.number_of_signatures_absent) : ( true )
+}
+
+rule Bonne_deux { strings: $b = "BONNE-DEUX" condition: $b and Aide }
+'''
+    compiled, cleaned, dropped = updater.compile_tolerant(text)
+    assert sorted(dropped) == ["DITEKSHEN_Cassee_aussi", "ELASTIC_Cassee"]
+    assert sorted(r.identifier for r in compiled) == ["Aide", "Bonne_deux", "SIGNATURE_BASE_Bonne"]
