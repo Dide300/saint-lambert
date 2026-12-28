@@ -11,9 +11,9 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.3.1** installée par la mise à jour automatique (28/12, sans souci). **1.3.2** prête à publier |
+| Saint-Lambert | **1.3.2** installée (28/12, 17:23). **1.3.3** prête à publier |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
-| Règles YARA | 8 règles maison + YARA-Forge « core » (~5 090 règles). ⚠ Defender supprimait le fichier depuis le 19/12 : corrigé en 1.3.2 |
+| Règles YARA | 8 règles maison + YARA-Forge « core » (~5 090 règles). ⚠ Defender supprimait le fichier depuis le 19/12 (corrigé en 1.3.2), puis paquet du 27/12 incompatible (corrigé en 1.3.3) |
 | Mises à jour automatiques | Actives : dépôt `Dide300/saint-lambert`, vérification quotidienne |
 | Webcam | Jamais utilisée depuis la réinstallation de Windows. Prévu : la désactiver (Réglages → Caméra et micro) |
 
@@ -21,8 +21,13 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ## Historique des versions
 
+### 1.3.3 — 28/12/2026
+- **Règles YARA-Forge du 27/12 rejetées en bloc** : une fois Defender hors de cause, la vraie erreur est apparue (`invalid field name "number_of_signatures"`). Certaines règles vérifient les signatures numériques des programmes, une fonction absente de la version Windows de yara-python. Une seule règle incompatible faisait rejeter les ~5 090 règles.
+- Désormais, les règles incompatibles sont **écartées** (toutes celles qui utilisent le même champ, d'un coup), et les autres sont gardées. Le nombre de règles écartées est noté dans le journal.
+- Vérifié : la 1.3.2 n'a déclenché **aucune** nouvelle détection Defender. La 12e détection (17:21) venait du dernier essai de la 1.3.1.
+
 ### 1.3.2 — 28/12/2026
-- **Règles YARA-Forge supprimées par Defender (depuis le 19/12)** : un fichier de règles contient des extraits de vrais logiciels malveillants, et Defender le mettait en quarantaine. YARA était donc souvent indisponible (« Invalid argument »). Désormais, les règles sont compilées **en mémoire** et stockées **brouillées** (`.slr`) : Defender n'y reconnaît plus rien, et aucune exclusion n'est nécessaire.
+- **Règles YARA-Forge supprimées par Defender (depuis le 19/12)** : un fichier de règles contient des extraits de vrais logiciels malveillants, et Defender le mettait en quarantaine. YARA était donc souvent indisponible (« Invalid argument »). Diagnostic **confirmé** par l'historique de Defender : 11 détections entre le 19/12 et le 28/12, aux mêmes heures que les erreurs du journal de Saint-Lambert. Désormais, les règles sont compilées **en mémoire** et stockées **brouillées** (`.slr`) : Defender n'y reconnaît plus rien, et aucune exclusion n'est nécessaire.
 - **7 fausses alertes de démarrage (28/12)** : utilitaires ASUS (installés avec un pilote signé, dans `DriverStore`) et mises à jour d'Edge et de Chrome. Ils sont désormais reconnus, et les alertes se ferment toutes seules.
 - **Cause de ces 7 alertes** : après la mise à jour automatique, Saint-Lambert redémarrait **en administrateur**. Il voyait alors des tâches planifiées invisibles en temps normal. Corrigé : l'installateur est lancé sans élévation forcée et relance Saint-Lambert avec les droits normaux.
 

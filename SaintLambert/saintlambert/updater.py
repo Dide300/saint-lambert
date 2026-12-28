@@ -142,21 +142,61 @@ def _extract_rules(blob: bytes) -> bytes:
         return z.read(names[0])
 
 
-def install_rules(rules_text: bytes, version: str) -> int:
-    """Compile les règles à l'essai EN MÉMOIRE, puis les enregistre brouillées. Retourne le nombre de règles."""
+_RULE_START = re.compile(r"^\s*((private|global)\s+)*rule\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+
+
+def compile_tolerant(text: str, max_drops: int = 300):
+    """Compile les règles ; une règle incompatible avec ce YARA (champ ou module absent) est écartée,
+    au lieu de faire rejeter tout le paquet. Retourne (règles compilées, texte nettoyé, noms écartés)."""
     import yara
+    dropped: list[str] = []
+    for _ in range(max_drops + 1):
+        try:
+            return yara.compile(source=text), text, dropped
+        except yara.SyntaxError as e:
+            m = re.search(r"line (\d+)", str(e))
+            if not m or len(dropped) >= max_drops:
+                raise RuntimeError(f"Règles rejetées (ne compilent pas) : {e}")
+            line_no = int(m.group(1))
+            lines = text.split("\n")
+            starts = [text.count("\n", 0, r.start()) for r in _RULE_START.finditer(text)]
+            bounds = [(st, starts[i + 1] if i + 1 < len(starts) else len(lines)) for i, st in enumerate(starts)]
+            culprit = next((b for b in bounds if b[0] <= line_no - 1 < b[1]), None)
+            if culprit is None:
+                raise RuntimeError(f"Règles rejetées (ne compilent pas) : {e}")
+            to_drop = {culprit}
+            # Champ inconnu de ce YARA : toutes les règles qui l'utilisent sont écartées d'un coup
+            f = re.search(r'(?:invalid field name|undefined identifier) "([A-Za-z_][A-Za-z0-9_]*)"', str(e))
+            if f:
+                token = re.compile(r"\." + re.escape(f.group(1)) + r"\b")
+                to_drop |= {b for b in bounds if token.search("\n".join(lines[b[0]:b[1]]))}
+            keep, removed = [], []
+            for st, en in bounds:
+                if (st, en) in to_drop:
+                    removed.append(_RULE_START.match(lines[st]).group(3))
+            drop_lines = set()
+            for st, en in to_drop:
+                drop_lines.update(range(st, en))
+            dropped.extend(removed)
+            text = "\n".join(l for i, l in enumerate(lines) if i not in drop_lines)
+    raise RuntimeError("Trop de règles incompatibles")
+
+
+def install_rules(rules_text: bytes, version: str) -> int:
+    """Compile les règles à l'essai EN MÉMOIRE (en écartant les règles incompatibles), puis les
+    enregistre brouillées. Retourne le nombre de règles."""
     from .quarantine import scramble
-    try:
-        compiled = yara.compile(source=rules_text.decode("utf-8", errors="replace"))
-    except yara.Error as e:
-        raise RuntimeError(f"Règles rejetées (ne compilent pas) : {e}")
+    compiled, cleaned, dropped = compile_tolerant(rules_text.decode("utf-8", errors="replace"))
     count = sum(1 for _ in compiled)
+    if count == 0:
+        raise RuntimeError("Règles rejetées : aucune règle valide dans le paquet")
     COMMUNITY_RULES_DIR.mkdir(parents=True, exist_ok=True)
     tmp = RULES_FILE.with_suffix(".tmp")
-    tmp.write_bytes(scramble(rules_text))
+    tmp.write_bytes(scramble(cleaned.encode("utf-8")))
     os.replace(tmp, RULES_FILE)
     LEGACY_RULES_FILE.unlink(missing_ok=True)
-    _save_state(rules={"version": version, "updated": time.time(), "count": count})
+    _save_state(rules={"version": version, "updated": time.time(), "count": count, "dropped": dropped[:50],
+                       "dropped_count": len(dropped)})
     return count
 
 
@@ -173,4 +213,6 @@ def update_rules(force: bool = False) -> str:
     r.raise_for_status()
     version = str(rel.get("tag_name", ""))
     count = install_rules(_extract_rules(r.content), version)
-    return f"Règles communautaires mises à jour : {count} règles (version {version})"
+    n_drop = rules_info().get("dropped_count", 0)
+    extra = f", {n_drop} incompatible(s) écartée(s)" if n_drop else ""
+    return f"Règles communautaires mises à jour : {count} règles (version {version}{extra})"

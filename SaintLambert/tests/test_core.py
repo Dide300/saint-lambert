@@ -216,3 +216,16 @@ def test_vendor_tasks_trusted():
                              r"C:\Users\x\AppData\Local\Temp\evil.exe", "\\", "machine")
     assert asus.trusted_location and edge.trusted_location and google.trusted_location
     assert not fake.trusted_location          # un faux nom ne suffit pas : l'emplacement compte
+
+
+def test_incompatible_rules_dropped():
+    # Une règle utilisant un champ absent de ce YARA ne doit pas faire rejeter tout le paquet
+    text = ('import "pe"\n'
+            'rule Bonne1 { strings: $a = "AAA111" condition: $a }\n'
+            'rule Cassee : tag\n{\n  meta:\n    score = 80\n  condition:\n    pe.champ_qui_n_existe_pas > 0\n}\n'
+            'rule Bonne2 { strings: $b = "BBB222" condition: $b }\n'
+            'private rule Cassee2 { condition: pe.autre_champ_absent == 1 }\n')
+    compiled, cleaned, dropped = updater.compile_tolerant(text)
+    assert sorted(dropped) == ["Cassee", "Cassee2"]
+    assert sorted(r.identifier for r in compiled) == ["Bonne1", "Bonne2"]
+    assert "Bonne2" in cleaned and "Cassee" not in cleaned
