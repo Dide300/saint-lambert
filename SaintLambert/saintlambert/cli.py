@@ -1,0 +1,151 @@
+"""Ligne de commande : python -m saintlambert scan|hash|rules|watch|config."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import APP_NAME, __version__, config, malwarebazaar
+from .analyzer import Analyzer, Report
+from .hashing import file_hashes
+
+ICON = {"propre": "[ OK ]", "suspect": "[ ?? ]", "malveillant": "[ !! ]"}
+
+
+def _print(rep: Report, verbose: bool):
+    print(f"{ICON[rep.verdict]} {rep.path}")
+    for f in rep.findings:
+        print(f"        {f.source:<13} {f.severity:<8} {f.detail}")
+    if verbose:
+        if rep.sha256:
+            print(f"        sha256 {rep.sha256}")
+        if rep.origin:
+            print(f"        origine {rep.origin}")
+        for n in rep.notes:
+            print(f"        note : {n}")
+
+
+def cmd_scan(a, cfg):
+    an = Analyzer(cfg)
+    reports: list[Report] = []
+    for target in a.paths:
+        p = Path(target)
+        if p.is_dir():
+            reports += an.analyze_folder(p, use_defender=not a.no_defender)
+        elif p.exists():
+            reports.append(an.analyze_file(p, use_defender=not a.no_defender))
+        else:
+            print(f"Introuvable : {p}", file=sys.stderr)
+    if a.json:
+        print(json.dumps([r.to_dict() for r in reports], ensure_ascii=False, indent=2))
+    else:
+        for r in reports:
+            if a.verbose or r.verdict != "propre" or len(reports) <= 20:
+                _print(r, a.verbose)
+        bad = sum(r.verdict != "propre" for r in reports)
+        print(f"\n{len(reports)} élément(s) analysé(s), {bad} à vérifier.")
+    return 1 if any(r.verdict != "propre" for r in reports) else 0
+
+
+def cmd_hash(a, cfg):
+    for target in a.paths:
+        h = file_hashes(target)
+        mb = malwarebazaar.lookup(h["sha256"], cfg.get("malwarebazaar_auth_key", ""))
+        print(f"{target}\n  md5    {h['md5']}\n  sha1   {h['sha1']}\n  sha256 {h['sha256']}")
+        print(f"  MalwareBazaar : {mb.status} {mb.signature} {mb.tags} {mb.detail}".rstrip())
+    return 0
+
+
+def cmd_rules(a, cfg):
+    an = Analyzer(cfg)
+    print(an.reload_rules())
+    return 0 if an.yara and an.yara.available else 1
+
+
+def cmd_watch(a, cfg):
+    from .watcher import FolderWatcher
+    an = Analyzer(cfg)
+    w = FolderWatcher(an, cfg["watch_folders"], lambda r: _print(r, a.verbose),
+                      use_defender=cfg.get("defender_scan_on_download", False))
+    w.start()
+    print(f"Surveillance de {', '.join(w.folders)} — Ctrl+C pour arrêter")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        w.stop()
+    return 0
+
+
+def cmd_config(a, cfg):
+    if a.set_key:
+        cfg["malwarebazaar_auth_key"] = a.set_key.strip()
+        config.save(cfg)
+        print("Clé MalwareBazaar enregistrée.")
+    shown = dict(cfg)
+    if shown.get("malwarebazaar_auth_key"):
+        shown["malwarebazaar_auth_key"] = shown["malwarebazaar_auth_key"][:4] + "…"
+    print(f"Fichier : {config.CONFIG_FILE}")
+    print(json.dumps(shown, indent=2, ensure_ascii=False))
+    return 0
+
+
+def setup_user(argv) -> int:
+    """Réglages propres à l'utilisateur (appelé par l'installateur, sans droits élevés)."""
+    from . import autostart
+    ap = argparse.ArgumentParser(prog="saintlambert setup-user")
+    ap.add_argument("--autostart", choices=("on", "off"))
+    ap.add_argument("--sendto", choices=("on", "off"))
+    ap.add_argument("--remove", action="store_true", help="retire démarrage automatique et Envoyer vers")
+    a = ap.parse_args(argv)
+    config.load()  # crée la configuration et le dossier des règles personnelles
+    if a.remove:
+        a.autostart, a.sendto = "off", "off"
+    code = 0
+    for name, value, fn in (("autostart", a.autostart, autostart.set_autostart),
+                            ("sendto", a.sendto, autostart.set_sendto)):
+        if value is None:
+            continue
+        try:
+            fn(value == "on")
+        except Exception as e:  # ne doit jamais faire échouer l'installation
+            code = 1
+            from . import logs
+            logs.setup().warning("setup-user %s : %s", name, e)
+    return code
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="saintlambert", description=f"{APP_NAME} {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("scan", help="analyser fichiers/dossiers")
+    s.add_argument("paths", nargs="+")
+    s.add_argument("--no-defender", action="store_true", help="sans le moteur Defender")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("-v", "--verbose", action="store_true")
+    s.add_argument("--pause", action="store_true", help="attendre Entrée à la fin (menu Envoyer vers)")
+    s.set_defaults(fn=cmd_scan)
+
+    h = sub.add_parser("hash", help="empreintes + MalwareBazaar")
+    h.add_argument("paths", nargs="+")
+    h.set_defaults(fn=cmd_hash, pause=False)
+
+    r = sub.add_parser("rules", help="compiler/vérifier les règles YARA")
+    r.set_defaults(fn=cmd_rules, pause=False)
+
+    w = sub.add_parser("watch", help="surveillance en console")
+    w.add_argument("-v", "--verbose", action="store_true")
+    w.set_defaults(fn=cmd_watch, pause=False)
+
+    c = sub.add_parser("config", help="afficher la configuration (ou : réglages pour la fenêtre)")
+    c.add_argument("--set-key", help="enregistrer la clé Auth-Key abuse.ch")
+    c.set_defaults(fn=cmd_config, pause=False)
+
+    a = ap.parse_args(argv)
+    code = a.fn(a, config.load())
+    if getattr(a, "pause", False):
+        input("\nAppuyez sur Entrée pour fermer…")
+    return code

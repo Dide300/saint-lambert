@@ -1,0 +1,5 @@
+pystray>=0.19.5
+Pillow>=10.0
+watchdog>=4.0
+requests>=2.31
+yara-python>=4.5

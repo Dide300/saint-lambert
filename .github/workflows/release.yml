@@ -1,0 +1,72 @@
+# Construit l'installateur Windows et le publie.
+#  - À chaque « git push » : tests + construction (fichier téléchargeable dans l'onglet Actions)
+#  - À chaque étiquette vX.Y.Z (git tag v1.2.0 ; git push --tags) : publication GitHub Release,
+#    que Saint-Lambert détecte ensuite tout seul pour proposer la mise à jour.
+name: Construire et publier
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Version et dépôt de mise à jour
+        shell: pwsh
+        run: |
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $v = '${{ github.ref_name }}'.TrimStart('v')
+            $init = 'SaintLambert/saintlambert/__init__.py'
+            (Get-Content $init -Raw) -replace '__version__ = "[^"]*"', "__version__ = `"$v`"" | Set-Content $init -NoNewline
+          }
+          @(
+            '"""Renseigné automatiquement lors de la construction par GitHub Actions."""'
+            'UPDATE_REPO = "${{ github.repository }}"'
+          ) | Set-Content SaintLambert/saintlambert/build_info.py
+
+      - name: Tests
+        shell: pwsh
+        run: |
+          python -m pip install -r SaintLambert/requirements.txt pytest --quiet
+          python -m pytest SaintLambert/tests -q
+
+      - name: Construire l'installateur
+        shell: powershell
+        run: ./SaintLambert/build.ps1
+
+      - name: Empreinte SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem SaintLambert/dist/SaintLambert-Setup-*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)" | Set-Content "$($_.FullName).sha256" -NoNewline
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installateur
+          path: SaintLambert/dist/SaintLambert-Setup-*
+
+      - name: Publier la version
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SaintLambert/dist/SaintLambert-Setup-*.exe
+            SaintLambert/dist/SaintLambert-Setup-*.exe.sha256
+          generate_release_notes: true

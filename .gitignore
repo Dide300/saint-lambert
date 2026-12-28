@@ -1,0 +1,13 @@
+# Environnements Python
+__pycache__/
+*.pyc
+.venv/
+.venv-build/
+.pytest_cache/
+
+# Résultats de construction (refaits par build.ps1 ou GitHub Actions)
+SaintLambert/build/
+SaintLambert/dist/
+SaintLambert/SaintLambert-Antivirus/
+*.exe
+*.zip

@@ -1,0 +1,322 @@
+"""Icône de barre des tâches (pystray).
+
+Bouclier à la crosse : vert = OK, orange = analyse, rouge = alerte en attente, gris = pause.
+Double-clic : réglages. Tâches de fond : surveillance des téléchargements, du démarrage,
+mises à jour (application chaque jour, règles YARA chaque semaine).
+"""
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import pystray
+from PIL import Image
+
+from . import APP_NAME, alerts, config, defender, persistence, privacy, quarantine, updater
+from .analyzer import Analyzer, Report
+from .icon_art import draw_shield
+from .paths import FROZEN, IS_WINDOWS, launch
+from .watcher import FolderWatcher
+
+COLORS = {"ok": (46, 160, 67), "busy": (219, 140, 20), "alert": (210, 40, 40), "off": (130, 130, 130)}
+WATCH_KEYS = ("watch_enabled", "watch_folders", "defender_scan_on_download")
+ANALYZER_KEYS = ("yara_enabled", "yara_rules_dir", "malwarebazaar_enabled", "malwarebazaar_auth_key", "rules_stamp",
+                 "community_rules", "community_min_score", "allowlist_sha256")
+_ICONS: dict[str, Image.Image] = {}
+
+
+def shield(state: str) -> Image.Image:
+    """Bouclier à la crosse, couleur selon l'état (dessiné une fois puis gardé en mémoire)."""
+    if state not in _ICONS:
+        _ICONS[state] = draw_shield(64, fill=COLORS[state], border=None, symbol=(255, 255, 255))
+    return _ICONS[state]
+
+
+def single_instance(name: str = "Local\\SaintLambertTray"):
+    """Retourne un verrou si c'est la première instance, sinon None."""
+    if not IS_WINDOWS:
+        return True
+    import ctypes
+    handle = ctypes.windll.kernel32.CreateMutexW(None, False, name)
+    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        return None
+    return handle
+
+
+class TrayApp:
+    def __init__(self):
+        self.cfg = config.load()
+        self.cfg_mtime = config.mtime()
+        self.analyzer = Analyzer(self.cfg)
+        self.watcher = self._make_watcher()
+        self.busy = 0
+        self.n_alerts = alerts.count()
+        self.update: updater.AppUpdate | None = None
+        self.cam_tip = ""
+        self._stop = threading.Event()
+        self.icon = pystray.Icon(APP_NAME, shield("ok"), APP_NAME, menu=self._menu())
+
+    def _make_watcher(self) -> FolderWatcher:
+        return FolderWatcher(self.analyzer, self.cfg["watch_folders"], self._on_watch_report,
+                             use_defender=self.cfg.get("defender_scan_on_download", False))
+
+    # ---------------------------------------------------------------- menu
+    def _menu(self) -> pystray.Menu:
+        M = pystray.MenuItem
+        return pystray.Menu(
+            M("Réglages…", lambda: launch("settings"), default=True),
+            M(lambda _: f"Voir les alertes ({self.n_alerts})", lambda: launch("alerts"),
+              visible=lambda _: self.n_alerts > 0),
+            M(lambda _: f"Mettre à jour vers {self.update.version}" if self.update else "",
+              lambda: self._bg(self._install_update), visible=lambda _: self.update is not None),
+            pystray.Menu.SEPARATOR,
+            M("Analyser un fichier…", lambda: launch("scan-gui")),
+            M("Analyser un dossier…", lambda: launch("scan-gui", "--folder")),
+            M("Analyse rapide Defender", lambda: self._bg(self._quick_scan)),
+            pystray.Menu.SEPARATOR,
+            M("Surveiller les téléchargements", self._toggle_watch, checked=lambda _: self.watcher.running),
+            M("Mettre à jour les signatures", lambda: self._bg(self._update_signatures)),
+            pystray.Menu.SEPARATOR,
+            M("Quitter", self._quit),
+        )
+
+    # ---------------------------------------------------------------- état
+    def _refresh(self):
+        state = "alert" if self.n_alerts else "busy" if self.busy else ("ok" if self.watcher.running else "off")
+        self.icon.icon = shield(state)
+        tip = {"alert": f"{self.n_alerts} alerte(s) à traiter", "busy": "analyse en cours…",
+               "ok": "surveillance active", "off": "surveillance en pause"}[state]
+        self.icon.title = (f"{APP_NAME} — {tip}" + (f" | {self.cam_tip}" if self.cam_tip else ""))[:127]
+        try:
+            self.icon.update_menu()
+        except Exception:
+            pass
+
+    def _bg(self, fn):
+        def run():
+            self.busy += 1
+            self._refresh()
+            try:
+                fn()
+            except Exception as e:
+                self.analyzer.log.exception("Erreur : %s", e)
+                self._notify("Erreur", str(e))
+            finally:
+                self.busy -= 1
+                self._refresh()
+        threading.Thread(target=run, daemon=True).start()
+
+    def _notify(self, title: str, msg: str):
+        try:
+            self.icon.notify(msg[:250], f"{APP_NAME} — {title}")
+        except Exception:
+            pass
+
+    def _open_alerts(self):
+        self.n_alerts = alerts.count()
+        self._refresh()
+        launch("alerts")
+
+    # ---------------------------------------------------------------- téléchargements
+    def _on_watch_report(self, rep: Report):
+        if rep.verdict == "propre":
+            if self.cfg.get("notify_clean"):
+                self._notify("Analyse", rep.summary())
+            return
+        if self.cfg.get("auto_quarantine") and rep.verdict == "malveillant":
+            try:
+                quarantine.quarantine_file(rep.path, rep.summary())
+                self._notify("Quarantaine", f"{rep.summary()}\nFichier isolé automatiquement.")
+                return
+            except OSError as e:   # verrouillé : on laisse décider l'utilisateur
+                self.analyzer.log.warning("Quarantaine automatique impossible : %s", e)
+        top = rep.findings[0] if rep.findings else None
+        added = alerts.add(
+            "file",
+            f"{'Fichier dangereux' if rep.verdict == 'malveillant' else 'Fichier suspect'} : {Path(rep.path).name}",
+            f"{top.source} : {top.detail}" if top else rep.summary(),
+            rep.sha256 or rep.path,
+            {"path": rep.path, "sha256": rep.sha256, "verdict": rep.verdict, "origin": rep.origin,
+             "findings": [{"source": f.source, "severity": f.severity, "detail": f.detail} for f in rep.findings]},
+        )
+        if added:
+            self._notify("Alerte", rep.summary())
+            self._open_alerts()
+
+    # ---------------------------------------------------------------- démarrage
+    def _persistence_loop(self):
+        if self._stop.wait(20):                  # laisse Windows finir de démarrer
+            return
+        while not self._stop.is_set():
+            if self.cfg.get("persistence_watch", True):
+                try:
+                    # Alertes déjà ouvertes devenues inutiles (éléments Windows reconnus depuis la mise à jour)
+                    for a in alerts.pending():
+                        if a.get("kind") == "startup":
+                            e = persistence.Entry(**a["data"]["entry"])
+                            if e.trusted_location:
+                                persistence.allow(e)
+                                alerts.resolve(a["id"])
+                    found, created = persistence.check()
+                    if created:
+                        self.analyzer.log.info("Référence de démarrage créée")
+                    new = 0
+                    for e in found:
+                        changed = "previous_command" in e.extra
+                        if alerts.add("startup",
+                                      f"{'Programme de démarrage modifié' if changed else 'Nouveau programme au démarrage'} : {e.name}",
+                                      f"{e.label} — {e.command[:160]}", e.key,
+                                      {"entry": persistence.asdict(e)}):
+                            new += 1
+                            self.analyzer.log.warning("Démarrage : %s (%s) %s", e.name, e.label, e.command)
+                    if new:
+                        self._notify("Démarrage", f"{new} programme(s) se sont ajoutés au démarrage de Windows.")
+                        self._open_alerts()
+                except Exception as e:
+                    self.analyzer.log.exception("Surveillance du démarrage : %s", e)
+            interval = max(1, int(self.cfg.get("persistence_interval_min", 5))) * 60
+            if self._stop.wait(interval):
+                return
+
+    # ---------------------------------------------------------------- caméra et micro
+    def _privacy_loop(self):
+        watcher = privacy.Watcher()
+        while not self._stop.wait(3):
+            if not self.cfg.get("privacy_watch", True):
+                watcher.last = None
+                continue
+            try:
+                started = watcher.poll()
+                in_use = [u for u in (privacy.usages() if started or self.cam_tip else []) if u.in_use]
+                self.cam_tip = ", ".join(f"{u.device_label} : {u.name}" for u in in_use[:3])
+                for u in started:
+                    allowed = u.key in self.cfg.get("privacy_allowed", [])
+                    self.analyzer.log.warning("%s allumé(e) par %s (%s)", u.device_label.capitalize(), u.name,
+                                              "autorisé" if allowed else "NON autorisé")
+                    if allowed:
+                        if self.cfg.get("privacy_notify_all"):
+                            self._notify(u.device_label.capitalize(), f"{u.name} utilise le {u.device_label}"
+                                         if u.device == "microphone" else f"{u.name} utilise la caméra")
+                        continue
+                    what = "la caméra" if u.device == "webcam" else "le micro"
+                    if alerts.add("privacy", f"{u.name} a allumé {what}",
+                                  f"{u.app_id}\nCe programme n'est pas dans vos programmes autorisés.",
+                                  f"{u.key}|{int(u.last_start)}",
+                                  {"device": u.device, "app_id": u.app_id, "desktop": u.desktop, "name": u.name,
+                                   "key": u.key, "start": u.last_start}):
+                        self._notify("Caméra et micro", f"{u.name} a allumé {what}")
+                        self._open_alerts()
+                self._refresh()
+            except Exception as e:
+                self.analyzer.log.exception("Surveillance caméra/micro : %s", e)
+
+    # ---------------------------------------------------------------- mises à jour
+    def _update_loop(self):
+        if self._stop.wait(90):
+            return
+        while not self._stop.is_set():
+            if self.cfg.get("yara_enabled") and self.cfg.get("community_rules") and updater.rules_due():
+                try:
+                    msg = updater.update_rules()
+                    self.analyzer.log.info(msg)
+                    self.analyzer.reload_rules()
+                except Exception as e:
+                    self.analyzer.log.warning("Mise à jour des règles : %s", e)
+            if self.cfg.get("auto_update_check", True) and updater.update_repo(self.cfg) and updater.app_check_due():
+                try:
+                    upd = updater.check_app(self.cfg)
+                    if upd and (self.update is None or upd.version != self.update.version):
+                        self.update = upd
+                        self._refresh()
+                        self._notify("Mise à jour", f"La version {upd.version} est disponible (menu de l'icône).")
+                except Exception as e:
+                    self.analyzer.log.warning("Vérification des mises à jour : %s", e)
+            if self._stop.wait(3600):
+                return
+
+    def _install_update(self):
+        upd = self.update
+        if not upd:
+            return
+        self._notify("Mise à jour", f"Téléchargement de la version {upd.version}…")
+        path = updater.download_installer(upd)
+        updater.install(path)
+        self._notify("Mise à jour", "Installation en cours : Saint-Lambert redémarre dans un instant.")
+        time.sleep(3)
+        self._quit()
+
+    # ---------------------------------------------------------------- actions du menu
+    def _quick_scan(self):
+        self._notify("Analyse rapide", "Analyse rapide Defender lancée…")
+        r = defender.quick_scan()
+        if r.is_threat:
+            alerts.add("file", "Defender a trouvé une menace", ", ".join(r.threats), "quick-" + ",".join(r.threats),
+                       {"path": "", "sha256": "", "verdict": "malveillant",
+                        "findings": [{"source": "Defender", "severity": "élevée", "detail": ", ".join(r.threats)}]})
+            self._notify("Analyse rapide", "Defender : " + ", ".join(r.threats))
+        else:
+            self._notify("Analyse rapide", "Terminée : rien à signaler" if r.status == "propre" else r.detail)
+
+    def _update_signatures(self):
+        r = defender.update_signatures()
+        self._notify("Signatures", r.detail or r.status)
+
+    def _toggle_watch(self, *_):
+        running = self.watcher.running
+        config.update(lambda c: c.__setitem__("watch_enabled", not running))
+        self.cfg_mtime = 0
+
+    # ---------------------------------------------------------------- configuration et alertes
+    def _apply_config(self, new: dict):
+        old, self.cfg = self.cfg, new
+        if any(old.get(k) != new.get(k) for k in ANALYZER_KEYS):
+            self.analyzer = Analyzer(new)
+        else:
+            self.analyzer.cfg = new
+        restart = any(old.get(k) != new.get(k) for k in WATCH_KEYS) or self.watcher.analyzer is not self.analyzer
+        if restart or new.get("watch_enabled") != self.watcher.running:
+            self.watcher.stop()
+            self.watcher = self._make_watcher()
+            if new.get("watch_enabled"):
+                self.watcher.start()
+        self.analyzer.log.info("Configuration rechargée")
+        self._refresh()
+
+    def _config_loop(self):
+        while not self._stop.wait(2):
+            m = config.mtime()
+            if m != self.cfg_mtime:
+                self.cfg_mtime = m
+                try:
+                    self._apply_config(config.load())
+                except Exception as e:
+                    self.analyzer.log.exception("Rechargement de la configuration : %s", e)
+            n = alerts.count()
+            if n != self.n_alerts:
+                self.n_alerts = n
+                self._refresh()
+
+    def _quit(self):
+        self._stop.set()
+        self.watcher.stop()
+        self.icon.stop()
+
+    def run(self):
+        if self.cfg.get("watch_enabled"):
+            self.watcher.start()
+        self._refresh()
+        for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop):
+            threading.Thread(target=target, daemon=True).start()
+        self.analyzer.log.info("%s démarré", APP_NAME)
+        if self.n_alerts:
+            launch("alerts")
+        self.icon.run()
+
+
+def main():
+    lock = single_instance()
+    if lock is None:   # déjà lancé : on ouvre simplement les réglages
+        launch("settings")
+        return
+    TrayApp().run()

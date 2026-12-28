@@ -1,0 +1,1302 @@
+"""Fenêtre de réglages de Saint-Lambert.
+
+- Réglages Saint-Lambert : enregistrés immédiatement (aucun droit particulier).
+- Réglages Defender : mis « en attente », puis appliqués tous ensemble en une seule
+  demande administrateur via la barre du bas.
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from . import APP_NAME, __version__, autostart, config, defender, logs, malwarebazaar, persistence, privacy, quarantine, updater
+from . import defender_control as dc
+from .paths import BUILTIN_RULES_DIR, DEFENDER_SCRIPT, FROZEN, IS_WINDOWS
+from . import widgets as W
+from .widgets import (ACCENT, AMBER, BG, BORDER, CARD, GREEN, MUTED, OFF_GREY, RED, SIDEBAR, SIDEBAR_ACTIVE,
+                      SIDEBAR_TEXT, TEXT, YELLOW, Card, ScrollFrame, Segmented, ToggleSwitch, button, font,
+                      setup_root)
+
+WINDOW_TITLE = f"{APP_NAME} — Réglages"
+LEVELS = [(dc.OFF, "Désactivé", OFF_GREY), (dc.AUDIT, "Audit", AMBER), (dc.ON, "Activé", GREEN)]
+LEVEL_NAME = {dc.OFF: "Désactivé", dc.AUDIT: "Audit", dc.ON: "Activé", 6: "Avertir"}
+VERDICT_COLORS = {"propre": GREEN, "suspect": AMBER, "malveillant": RED}
+
+PAGES = [
+    ("sl", "Saint-Lambert"),
+    ("defender", "Defender"),
+    ("asr", "Règles ASR"),
+    ("lists", "Exclusions"),
+    ("startup", "Démarrage"),
+    ("privacy", "Caméra et micro"),
+    ("quarantine", "Quarantaine"),
+    ("history", "Historique"),
+    ("about", "À propos"),
+]
+
+
+def open_path(p) -> None:
+    p = str(p)
+    if IS_WINDOWS:
+        os.startfile(p)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["xdg-open", p])
+
+
+class SettingsApp:
+    def __init__(self):
+        self.root = tk.Tk()
+        setup_root(self.root, WINDOW_TITLE)
+        self.root.geometry(f"{W.px(980)}x{W.px(700)}")
+        self.root.minsize(W.px(860), W.px(560))
+        self.cfg = config.load()
+        self.state = dc.DefenderState(error="Lecture de l'état de Defender…")
+        self.pending: dict[str, tuple[str, str]] = {}        # clé -> (libellé, commande PowerShell)
+        self.lists: dict[str, list[str]] = {"path": [], "process": [], "app": []}
+        self.lists_loaded = False
+        self.startup_loaded = False
+        self.startup_entries: dict[str, persistence.Entry] = {}
+        self.available_update = None
+        self.q: queue.Queue = queue.Queue()
+        self.busy = False
+
+        self.def_toggles: dict[str, tuple[ToggleSwitch, tk.Label]] = {}
+        self.asr_widgets: dict[str, tuple[Segmented, tk.Label]] = {}
+
+        self._build_layout()
+        self.pages: dict[str, tk.Frame] = {}
+        for key, _ in PAGES:
+            frame = getattr(self, f"_page_{key}")()
+            frame.grid(row=0, column=0, sticky="nsew")
+            self.pages[key] = frame
+        self.show_page("sl")
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(100, self._poll)
+        self.refresh_defender()
+
+    # ================================================================ structure
+    def _build_layout(self):
+        self.root.columnconfigure(1, weight=1)
+        self.root.rowconfigure(0, weight=1)
+
+        side = tk.Frame(self.root, bg=SIDEBAR, width=W.px(210))
+        side.grid(row=0, column=0, rowspan=3, sticky="ns")
+        side.grid_propagate(False)
+        brand = tk.Frame(side, bg=SIDEBAR)
+        brand.pack(fill="x", padx=18, pady=(20, 24))
+        tk.Frame(brand, bg=ACCENT, width=6, height=38).pack(side="left", padx=(0, 10))
+        txt = tk.Frame(brand, bg=SIDEBAR)
+        txt.pack(side="left")
+        tk.Label(txt, text="Saint-Lambert", font=font(14, True), bg=SIDEBAR, fg="#ffffff").pack(anchor="w")
+        tk.Label(txt, text="protection du PC", font=font(9), bg=SIDEBAR, fg=YELLOW).pack(anchor="w")
+
+        self.nav: dict[str, tk.Label] = {}
+        for key, label in PAGES:
+            lb = tk.Label(side, text=label, font=font(10), bg=SIDEBAR, fg=SIDEBAR_TEXT, anchor="w",
+                          padx=22, pady=9, cursor="hand2")
+            lb.pack(fill="x")
+            lb.bind("<Button-1>", lambda e, k=key: self.show_page(k))
+            self.nav[key] = lb
+        tk.Label(side, text=f"version {__version__}", font=font(8), bg=SIDEBAR, fg="#768390").pack(
+            side="bottom", anchor="w", padx=22, pady=14)
+
+        self.content = tk.Frame(self.root, bg=BG)
+        self.content.grid(row=0, column=1, sticky="nsew")
+        self.content.columnconfigure(0, weight=1)
+        self.content.rowconfigure(0, weight=1)
+
+        # Barre des modifications Defender en attente
+        self.pending_bar = tk.Frame(self.root, bg="#fff8c5", highlightbackground="#d4a72c", highlightthickness=1)
+        self.pending_label = tk.Label(self.pending_bar, text="", font=font(10, True), bg="#fff8c5", fg=TEXT)
+        self.pending_label.pack(side="left", padx=16, pady=10)
+        button(self.pending_bar, "Appliquer (administrateur)", self.apply_pending, "primary", "#fff8c5").pack(
+            side="right", padx=(6, 16), pady=8)
+        button(self.pending_bar, "Annuler", self.cancel_pending, "normal", "#fff8c5").pack(side="right", pady=8)
+
+        self.status = tk.Label(self.root, text="", font=font(9), bg="#eaeef2", fg=MUTED, anchor="w", padx=14, pady=4)
+        self.status.grid(row=2, column=1, sticky="ew")
+
+    def show_page(self, key: str):
+        for k, lb in self.nav.items():
+            active = k == key
+            lb.configure(bg=SIDEBAR_ACTIVE if active else SIDEBAR, fg="#ffffff" if active else SIDEBAR_TEXT,
+                         font=font(10, active))
+        self.pages[key].tkraise()
+        if key == "history":
+            self.load_history()
+        elif key == "quarantine":
+            self.load_quarantine()
+        elif key == "startup" and not self.startup_loaded:
+            self.load_startup()
+        elif key == "privacy":
+            self.load_privacy()
+
+    def _page(self, title: str, subtitle: str) -> tuple[tk.Frame, tk.Frame]:
+        outer = tk.Frame(self.content, bg=BG)
+        sf = ScrollFrame(outer)
+        sf.pack(fill="both", expand=True)
+        body = sf.inner
+        tk.Label(body, text=title, font=font(18, True), bg=BG, fg=TEXT, anchor="w").pack(
+            fill="x", padx=28, pady=(22, 0))
+        sub = tk.Label(body, text=subtitle, font=font(10), bg=BG, fg=MUTED, anchor="w", justify="left",
+                       wraplength=640)
+        sub.pack(fill="x", padx=28, pady=(2, 14))
+        body.bind("<Configure>", lambda e: sub.configure(wraplength=max(300, e.width - 60)), add="+")
+        return outer, body
+
+    @staticmethod
+    def _pack_card(card: Card):
+        card.pack(fill="x", padx=28, pady=(0, 16))
+
+    # ================================================================ tâches de fond
+    def run_bg(self, fn, done=None, error=None, busy_text: str = ""):
+        if busy_text:
+            self.set_status(busy_text)
+            self.root.configure(cursor="watch")
+
+        def worker():
+            try:
+                self.q.put((done, fn(), None))
+            except Exception as e:  # remonté dans le thread graphique
+                self.q.put((error, None, e))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll(self):
+        try:
+            while True:
+                cb, result, exc = self.q.get_nowait()
+                self.root.configure(cursor="")
+                if exc is not None:
+                    if cb:
+                        cb(exc)
+                    else:
+                        self.set_status(f"Erreur : {exc}", RED)
+                elif cb:
+                    cb(result)
+        except queue.Empty:
+            pass
+        self.root.after(100, self._poll)
+
+    def set_status(self, text: str, color: str = MUTED):
+        self.status.configure(text=text, fg=color)
+
+    # ================================================================ page Saint-Lambert
+    def _save_cfg(self, key, value, label: str = ""):
+        self.cfg = config.update(lambda c: c.__setitem__(key, value))
+        self.set_status(f"Enregistré — {label or key}", GREEN)
+
+    def _cfg_toggle(self, card: Card, key: str, title: str, desc: str):
+        card.add_row(title, desc, lambda p: ToggleSwitch(p, self.cfg.get(key, False),
+                                                         lambda v: self._save_cfg(key, v, title)))
+
+    def _page_sl(self):
+        outer, body = self._page("Saint-Lambert",
+                                 "Les réglages de l'outil de la barre des tâches. Chaque changement est enregistré "
+                                 "immédiatement et pris en compte en quelques secondes.")
+        # --- Surveillance
+        c = Card(body, "Surveillance")
+        self._cfg_toggle(c, "watch_enabled", "Surveiller les téléchargements",
+                         "Chaque nouveau fichier est vérifié dès que son téléchargement est terminé.")
+        folders = tk.Frame(c, bg=CARD)
+        self.folders_lb = tk.Listbox(folders, height=3, font=font(9), relief="flat", highlightthickness=1,
+                                     highlightbackground=BORDER, activestyle="none")
+        self.folders_lb.pack(side="left", fill="x", expand=True)
+        for f in self.cfg.get("watch_folders", []):
+            self.folders_lb.insert("end", f)
+        fb = tk.Frame(folders, bg=CARD)
+        fb.pack(side="left", padx=(8, 0), anchor="n")
+        button(fb, "Ajouter…", self._add_folder).pack(fill="x")
+        button(fb, "Retirer", self._remove_folder).pack(fill="x", pady=(4, 0))
+        tk.Label(c, text="Dossiers surveillés", font=font(9, True), bg=CARD, fg=TEXT, anchor="w").grid(
+            row=c._row, column=0, sticky="w", padx=16)
+        c._row += 1
+        c.add_widget(folders)
+        self._cfg_toggle(c, "defender_scan_on_download", "Analyse Defender des téléchargements",
+                         "Lance en plus une analyse Defender explicite. Inutile en temps normal : "
+                         "la protection en temps réel le fait déjà.")
+        self._cfg_toggle(c, "notify_clean", "Notifier aussi les fichiers sans danger",
+                         "Par défaut, Saint-Lambert reste silencieux tant que rien n'est trouvé.")
+        self._pack_card(c)
+
+        # --- MalwareBazaar
+        c = Card(body, "MalwareBazaar (abuse.ch)",
+                 "Base européenne de logiciels malveillants. Seule l'empreinte SHA-256 du fichier est envoyée, "
+                 "jamais le fichier lui-même.")
+        self._cfg_toggle(c, "malwarebazaar_enabled", "Vérifier les empreintes en ligne", "")
+        keyrow = tk.Frame(c, bg=CARD)
+        tk.Label(keyrow, text="Clé Auth-Key", font=font(9, True), bg=CARD, fg=TEXT).pack(side="left")
+        self.key_var = tk.StringVar(value=self.cfg.get("malwarebazaar_auth_key", ""))
+        button(keyrow, "Tester", self._test_key).pack(side="right")
+        button(keyrow, "Enregistrer", self._save_key).pack(side="right", padx=(8, 4))
+        self.key_show = tk.BooleanVar(value=False)
+        tk.Checkbutton(keyrow, text="Afficher", variable=self.key_show, bg=CARD, font=font(9),
+                       activebackground=CARD, highlightthickness=0,
+                       command=lambda: self.key_entry.configure(show="" if self.key_show.get() else "•")).pack(side="right")
+        self.key_entry = tk.Entry(keyrow, textvariable=self.key_var, show="•", font=font(10), relief="flat",
+                                  highlightthickness=1, highlightbackground=BORDER, width=12)
+        self.key_entry.pack(side="left", padx=8, fill="x", expand=True, ipady=3)
+        c.add_widget(keyrow, pady=(0, 4))
+        self.key_status = tk.Label(c, text="Pas de clé ? Créez-en une gratuitement sur auth.abuse.ch",
+                                   font=font(9), bg=CARD, fg=MUTED, anchor="w")
+        c.add_widget(self.key_status, pady=(0, 12))
+        self._pack_card(c)
+
+        # --- Réaction
+        c = Card(body, "Réaction aux menaces")
+        self._cfg_toggle(c, "auto_quarantine", "Quarantaine automatique",
+                         "Les fichiers jugés dangereux sont isolés sans demander. Désactivé : une fenêtre "
+                         "d'alerte vous propose « Mettre en quarantaine » ou « Autoriser ».")
+        self._cfg_toggle(c, "persistence_watch", "Surveiller les programmes au démarrage",
+                         "Signale tout programme qui s'ajoute au démarrage de Windows (registre, tâches planifiées, "
+                         "services, extensions de navigateur). Contrôle toutes les 5 minutes.")
+        self._pack_card(c)
+
+        # --- YARA
+        c = Card(body, "Règles YARA",
+                 "Détection de techniques d'attaque connues (scripts téléchargeurs, raccourcis piégés…). "
+                 "Vos propres règles s'ajoutent aux règles livrées.")
+        self._cfg_toggle(c, "yara_enabled", "Analyser avec les règles YARA", "")
+        self._cfg_toggle(c, "community_rules", "Règles communautaires YARA-Forge",
+                         "Plusieurs milliers de règles de la communauté (sélection « core », peu de faux positifs), "
+                         "mises à jour chaque semaine. Testées avant d'être appliquées.")
+        cr = tk.Frame(c, bg=CARD)
+        button(cr, "Mettre à jour maintenant", self._update_rules).pack(side="left")
+        info = updater.rules_info()
+        self.community_status = tk.Label(
+            cr, font=font(9), bg=CARD, fg=MUTED,
+            text=(f"{info.get('count')} règles, version {info.get('version')}" if info.get("count")
+                  else "Pas encore téléchargées (automatique dans les minutes qui suivent le démarrage)"))
+        self.community_status.pack(side="left", padx=10)
+        c.add_widget(cr)
+        yr = tk.Frame(c, bg=CARD)
+        button(yr, "Mes règles…", lambda: open_path(self.cfg["yara_rules_dir"])).pack(side="left")
+        button(yr, "Règles livrées…", lambda: open_path(BUILTIN_RULES_DIR)).pack(side="left", padx=6)
+        button(yr, "Vérifier les règles", self._check_rules).pack(side="left")
+        self.rules_status = tk.Label(yr, text="", font=font(9), bg=CARD, fg=MUTED)
+        self.rules_status.pack(side="left", padx=10)
+        c.add_widget(yr)
+        self._pack_card(c)
+
+        # --- Intégration Windows
+        c = Card(body, "Intégration à Windows")
+        ctl, _ = c.add_row("Démarrer avec Windows",
+                           "L'icône bouclier apparaît automatiquement à l'ouverture de session.",
+                           lambda p: ToggleSwitch(p, autostart.autostart_enabled(), self._set_autostart))
+        ctl.set_enabled(IS_WINDOWS)
+        ctl, _ = c.add_row("Menu clic droit « Envoyer vers »",
+                           "Ajoute « Saint-Lambert - analyser » pour vérifier n'importe quel fichier ou dossier.",
+                           lambda p: ToggleSwitch(p, autostart.sendto_enabled(), self._set_sendto))
+        ctl.set_enabled(IS_WINDOWS)
+        self._pack_card(c)
+        return outer
+
+    def _add_folder(self):
+        d = filedialog.askdirectory(title="Dossier à surveiller", parent=self.root)
+        if d and d not in self.cfg["watch_folders"]:
+            d = str(Path(d))
+            self.cfg["watch_folders"].append(d)
+            self.folders_lb.insert("end", d)
+            self._save_cfg("watch_folders", self.cfg["watch_folders"], "dossiers surveillés")
+
+    def _remove_folder(self):
+        sel = self.folders_lb.curselection()
+        if not sel:
+            return
+        d = self.folders_lb.get(sel[0])
+        self.folders_lb.delete(sel[0])
+        self.cfg["watch_folders"] = [f for f in self.cfg["watch_folders"] if f != d]
+        self._save_cfg("watch_folders", self.cfg["watch_folders"], "dossiers surveillés")
+
+    def _save_key(self):
+        self._save_cfg("malwarebazaar_auth_key", self.key_var.get().strip(), "clé MalwareBazaar")
+        self.key_status.configure(text="Clé enregistrée.", fg=GREEN)
+
+    def _test_key(self):
+        key = self.key_var.get().strip()
+        if not key:
+            self.key_status.configure(text="Saisissez d'abord la clé.", fg=RED)
+            return
+        # Empreinte de test (aucun fichier réel) : la réponse attendue est « inconnu »
+        probe = "0" * 63 + "1"
+
+        def done(r):
+            if r.status in ("inconnu", "malware"):
+                self.key_status.configure(text="Connexion à MalwareBazaar réussie : la clé fonctionne.", fg=GREEN)
+            else:
+                self.key_status.configure(text=f"Échec : {r.detail or r.status}", fg=RED)
+        self.key_status.configure(text="Test en cours…", fg=MUTED)
+        self.run_bg(lambda: malwarebazaar.lookup(probe, key, use_cache=False), done)
+
+    def _check_rules(self):
+        from .analyzer import Analyzer
+        cfg = dict(self.cfg, yara_enabled=True)
+
+        def done(msg):
+            ok = "chargé" in msg
+            self.rules_status.configure(text=msg, fg=GREEN if ok else RED)
+        self.run_bg(lambda: Analyzer(cfg).reload_rules(), done)
+
+    def _update_rules(self):
+        self.community_status.configure(text="Téléchargement des règles…", fg=MUTED)
+
+        def done(msg):
+            self.community_status.configure(text=msg, fg=GREEN)
+            import time
+            self.cfg = config.update(lambda c: c.__setitem__("rules_stamp", time.time()))  # la barre des tâches recharge
+
+        def err(e):
+            self.community_status.configure(text=f"Échec : {e}", fg=RED)
+        self.run_bg(lambda: updater.update_rules(force=True), done, err)
+
+    def _set_autostart(self, on: bool):
+        try:
+            autostart.set_autostart(on)
+            self.set_status("Démarrage automatique " + ("activé" if on else "désactivé"), GREEN)
+        except OSError as e:
+            self.set_status(f"Erreur : {e}", RED)
+
+    def _set_sendto(self, on: bool):
+        self.run_bg(lambda: autostart.set_sendto(on),
+                    lambda _: self.set_status("Menu Envoyer vers " + ("ajouté" if on else "retiré"), GREEN))
+
+    # ================================================================ page Defender
+    def _page_defender(self):
+        outer, body = self._page("Microsoft Defender",
+                                 "Les modifications sont mises en attente, puis appliquées toutes ensemble avec "
+                                 "une seule demande administrateur (barre jaune en bas).")
+        # --- État
+        self.def_card = Card(body)
+        self.def_headline = tk.Label(self.def_card, text="", font=font(13, True), bg=CARD, anchor="w")
+        self.def_card.add_widget(self.def_headline, pady=(14, 2))
+        self.def_details = tk.Label(self.def_card, text="", font=font(9), bg=CARD, fg=MUTED, anchor="w",
+                                    justify="left")
+        self.def_card.add_widget(self.def_details, pady=(0, 6))
+        br = tk.Frame(self.def_card, bg=CARD)
+        button(br, "Actualiser", lambda: self.refresh_defender(ask=True)).pack(side="left")
+        button(br, "Mettre à jour les signatures", self._update_signatures).pack(side="left", padx=6)
+        self.def_card.add_widget(br, pady=(4, 14))
+        self._pack_card(self.def_card)
+
+        # --- Protection
+        c = Card(body, "Protection")
+        rows = [
+            ("network", "Protection réseau",
+             "Bloque les connexions vers les sites dangereux connus, dans tous les navigateurs et programmes."),
+            ("pua", "Logiciels indésirables (PUA)",
+             "Bloque adwares, barres d'outils et installateurs qui ajoutent des programmes en douce."),
+            ("cloud_high", "Blocage cloud renforcé",
+             "Interroge le cloud Microsoft et bloque plus vite les fichiers inconnus et suspects."),
+            ("samples", "Envoyer les échantillons sûrs",
+             "Partage avec Microsoft les fichiers suspects ne contenant pas de données personnelles. "
+             "Désactivé : rien n'est envoyé (détection un peu moins rapide)."),
+            ("notif", "Notifications réduites",
+             "Coupe les résumés et messages inutiles. Les alertes de menace restent toujours affichées."),
+        ]
+        for key, title, desc in rows:
+            ctl, st = c.add_row(title, desc, lambda p, k=key: ToggleSwitch(
+                p, False, lambda v, kk=k: self._def_toggle_changed(kk, v)))
+            self.def_toggles[key] = (ctl, st)
+        self._pack_card(c)
+
+        # --- Anti-ransomware
+        c = Card(body, "Anti-ransomware",
+                 "Accès contrôlé aux dossiers : seules les applications de confiance peuvent modifier "
+                 "Documents, Images, Vidéos, Musique et le Bureau.")
+        self.cfa_seg, self.cfa_status = c.add_row(
+            "Mode", "Audit : rien n'est bloqué, les tentatives sont seulement notées dans le journal.",
+            lambda p: Segmented(p, LEVELS, dc.OFF, self._cfa_changed))
+        rr = tk.Frame(c, bg=CARD)
+        button(rr, "Autoriser une application…", self._allow_app).pack(side="left")
+        tk.Label(rr, text="Si un de vos outils n'arrive plus à enregistrer un fichier.", font=font(9),
+                 bg=CARD, fg=MUTED).pack(side="left", padx=10)
+        c.add_widget(rr)
+        self._pack_card(c)
+
+        # --- Profils
+        c = Card(body, "Profil complet",
+                 "Le script « Defender épuré » règle tout d'un coup : protection, règles ASR, exclusions "
+                 "Docker/Ollama, notifications. L'état d'origine est sauvegardé au premier passage.")
+        pr = tk.Frame(c, bg=CARD)
+        self.btn_profile = button(pr, "Appliquer le profil épuré", lambda: self._run_profile("Apply"), "accent")
+        self.btn_profile.pack(side="left")
+        self.btn_restore = button(pr, "Restaurer les réglages d'origine", lambda: self._run_profile("Restore"),
+                                  "danger")
+        self.btn_restore.pack(side="left", padx=8)
+        c.add_widget(pr)
+        self._pack_card(c)
+        return outer
+
+    def refresh_defender(self, ask: bool = False):
+        if ask and self.pending and not messagebox.askyesno(
+                APP_NAME, "Actualiser annule les modifications en attente. Continuer ?", parent=self.root):
+            return
+        self.def_headline.configure(text="Lecture de l'état de Defender…", fg=MUTED)
+        self.run_bg(dc.read_state, self._on_state)
+
+    def _on_state(self, st: dc.DefenderState):
+        self.state = st
+        self.pending.clear()
+        self._sync_defender_widgets()
+        self._update_pending_bar()
+        if not st.available:
+            self.def_headline.configure(text="Defender indisponible", fg=RED)
+            self.def_details.configure(text=st.error)
+            self.set_status(st.error, RED)
+            return
+        if not st.active:
+            head, color = f"Defender n'est pas l'antivirus principal (mode : {st.running_mode})", RED
+        elif not st.realtime:
+            head, color = "Attention : la protection en temps réel est désactivée", RED
+        else:
+            head, color = "✔  Protection active", GREEN
+        self.def_headline.configure(text=head, fg=color)
+        age = "aujourd'hui" if st.sig_age == 0 else f"il y a {st.sig_age} jour(s)"
+        self.def_details.configure(text=(
+            f"Temps réel : {'activé' if st.realtime else 'DÉSACTIVÉ'}     "
+            f"Protection contre les falsifications : {'activée' if st.tamper else 'désactivée'}\n"
+            f"Signatures : {st.sig_date} ({age})     "
+            f"Règles ASR actives : {sum(1 for v in st.asr.values() if v)} / {len(dc.ASR_RULES)}"))
+        self.set_status("État de Defender à jour")
+
+    def _state_value(self, key: str):
+        st = self.state
+        return {"network": st.network == dc.ON, "pua": st.pua == dc.ON, "cloud_high": st.cloud_high,
+                "samples": st.samples, "notif": st.notif_reduced}[key]
+
+    def _sync_defender_widgets(self):
+        """Remet tous les contrôles Defender sur l'état réel (sans modification en attente)."""
+        enabled = self.state.available
+        for key, (ctl, st) in self.def_toggles.items():
+            ctl.set(self._state_value(key) if enabled else False)
+            ctl.set_enabled(enabled)
+            st.configure(text="")
+        self._cfa_current = self.state.cfa if self.state.cfa in (0, 1, 2) else dc.OFF
+        self.cfa_seg.set(self._cfa_current)
+        self.cfa_seg.set_enabled(enabled)
+        self.cfa_status.configure(text="")
+        for guid, (seg, st) in self.asr_widgets.items():
+            seg.set(self.state.asr.get(guid, dc.OFF) if self.state.asr.get(guid, 0) in (0, 1, 2) else dc.OFF)
+            seg.set_enabled(enabled)
+            st.configure(text="")
+        for b in (self.btn_profile, self.btn_restore):
+            b.configure(state="normal" if enabled else "disabled")
+        self._render_lists()
+
+    def _mark(self, key: str, label_widget: tk.Label, changed: bool, label: str, cmd: str):
+        if changed:
+            self.pending[key] = (label, cmd)
+            label_widget.configure(text="● modifié")
+        else:
+            self.pending.pop(key, None)
+            label_widget.configure(text="")
+        self._update_pending_bar()
+
+    def _def_toggle_changed(self, key: str, value: bool):
+        _, st = self.def_toggles[key]
+        names = {"network": "Protection réseau", "pua": "Logiciels indésirables", "cloud_high": "Blocage cloud renforcé",
+                 "samples": "Échantillons sûrs", "notif": "Notifications réduites"}
+        builders = {"network": lambda v: dc.cmd_network(dc.ON if v else dc.OFF),
+                    "pua": lambda v: dc.cmd_pua(dc.ON if v else dc.OFF),
+                    "cloud_high": dc.cmd_cloud_high, "samples": dc.cmd_samples, "notif": dc.cmd_notif}
+        label = f"{names[key]} : {'activé' if value else 'désactivé'}"
+        self._mark(key, st, value != self._state_value(key), label, builders[key](value))
+
+    def _cfa_changed(self, v: int):
+        if v == dc.OFF and not messagebox.askyesno(
+                APP_NAME, "Désactiver l'anti-ransomware retire une protection importante.\n\nContinuer ?",
+                parent=self.root):
+            self.cfa_seg.set(self._cfa_current)
+            return
+        self._cfa_current = v
+        self._mark("cfa", self.cfa_status, v != self.state.cfa, f"Anti-ransomware : {LEVEL_NAME[v]}", dc.cmd_cfa(v))
+
+    def _allow_app(self):
+        f = filedialog.askopenfilename(title="Application à autoriser", parent=self.root,
+                                       filetypes=[("Programmes", "*.exe"), ("Tous les fichiers", "*.*")])
+        if f:
+            self._list_change("app", True, str(Path(f)))
+            self.set_status("Application ajoutée aux modifications en attente", AMBER)
+
+    def _update_signatures(self):
+        def done(r):
+            self.set_status(r.detail or r.status, GREEN if r.status == "propre" else RED)
+            self.refresh_defender()
+        self.run_bg(defender.update_signatures, done, busy_text="Mise à jour des signatures…")
+
+    def _run_profile(self, mode: str):
+        if self.pending:
+            messagebox.showinfo(APP_NAME, "Appliquez ou annulez d'abord les modifications en attente.", parent=self.root)
+            return
+        if mode == "Apply":
+            msg = ("Appliquer le profil « Defender épuré » complet ?\n\n"
+                   "Une fenêtre PowerShell administrateur va s'ouvrir et afficher chaque réglage. "
+                   "Le mode anti-ransomware actuel est conservé.\nFermez-la une fois terminée.")
+        else:
+            msg = ("Restaurer les réglages Defender d'origine ?\n\n"
+                   "Tous les réglages faits par Saint-Lambert seront annulés (règles ASR, exclusions, "
+                   "notifications…). Votre PC sera moins protégé.")
+        if not messagebox.askyesno(APP_NAME, msg, parent=self.root, icon="warning" if mode == "Restore" else "question"):
+            return
+
+        def done(_):
+            self.refresh_defender()
+        self.run_bg(lambda: dc.run_profile_script(mode), done, self._elevation_error,
+                    busy_text="Fenêtre administrateur ouverte — fermez-la une fois le script terminé…")
+
+    # ================================================================ page ASR
+    def _page_asr(self):
+        outer, body = self._page("Règles ASR",
+                                 "Réduction de la surface d'attaque : 16 règles qui bloquent les techniques "
+                                 "les plus utilisées par les logiciels malveillants. « Audit » note sans bloquer. "
+                                 "Deux règles sont recommandées en Audit car elles gênent un poste de développeur.")
+        top = tk.Frame(body, bg=BG)
+        top.pack(fill="x", padx=28, pady=(0, 12))
+        button(top, "Tout selon la recommandation", self._asr_recommended, "accent", BG).pack(side="left")
+        c = Card(body)
+        for guid, title, desc, rec in dc.ASR_RULES:
+            seg, st = c.add_row(title, f"{desc}. Recommandé : {LEVEL_NAME[rec]}.",
+                                lambda p, g=guid: Segmented(p, LEVELS, dc.OFF, lambda v, gg=g: self._asr_changed(gg, v)))
+            self.asr_widgets[guid] = (seg, st)
+        self._pack_card(c)
+        return outer
+
+    def _asr_changed(self, guid: str, v: int):
+        seg, st = self.asr_widgets[guid]
+        title = next(t for g, t, _, _ in dc.ASR_RULES if g == guid)
+        self._mark(f"asr:{guid}", st, v != self.state.asr.get(guid, dc.OFF),
+                   f"Règle ASR « {title} » : {LEVEL_NAME[v]}", dc.cmd_asr(guid, v))
+
+    def _asr_recommended(self):
+        if not self.state.available:
+            return
+        for guid, _t, _d, rec in dc.ASR_RULES:
+            seg, _ = self.asr_widgets[guid]
+            seg.set(rec)
+            self._asr_changed(guid, rec)
+
+    # ================================================================ page exclusions
+    def _page_lists(self):
+        outer, body = self._page("Exclusions et autorisations",
+                                 "Windows ne montre ces listes qu'à un administrateur : cliquez sur « Afficher » "
+                                 "pour les lire (une demande administrateur). Vous pouvez ajouter sans les afficher.")
+        top = tk.Frame(body, bg=BG)
+        top.pack(fill="x", padx=28, pady=(0, 12))
+        button(top, "Afficher les listes (administrateur)", self._load_lists, "accent", BG).pack(side="left")
+        self.lists_status = tk.Label(top, text="Listes non chargées", font=font(9), bg=BG, fg=MUTED)
+        self.lists_status.pack(side="left", padx=12)
+
+        self.list_boxes: dict[str, tk.Listbox] = {}
+        specs = [
+            ("path", "Dossiers exclus de l'analyse",
+             "Defender n'analyse pas ces dossiers. À réserver aux gros fichiers sûrs (disques Docker, modèles "
+             "Ollama). Pour du code, un Dev Drive est préférable."),
+            ("process", "Processus exclus", "Les fichiers ouverts par ces programmes ne sont pas analysés."),
+            ("app", "Applications autorisées (anti-ransomware)",
+             "Ces programmes peuvent modifier Documents, Images, Bureau… même en mode anti-ransomware activé."),
+        ]
+        for kind, title, desc in specs:
+            c = Card(body, title, desc)
+            row = tk.Frame(c, bg=CARD)
+            lb = tk.Listbox(row, height=5, font=font(9), relief="flat", highlightthickness=1,
+                            highlightbackground=BORDER, activestyle="none")
+            lb.pack(side="left", fill="both", expand=True)
+            bb = tk.Frame(row, bg=CARD)
+            bb.pack(side="left", padx=(8, 0), anchor="n")
+            button(bb, "Ajouter…", lambda k=kind: self._list_add(k)).pack(fill="x")
+            button(bb, "Retirer", lambda k=kind: self._list_remove(k)).pack(fill="x", pady=(4, 0))
+            c.add_widget(row, pady=(8, 14))
+            self.list_boxes[kind] = lb
+            self._pack_card(c)
+        return outer
+
+    def _load_lists(self):
+        def done(results):
+            data = next((r.data for r in results if r.data), None) or {}
+            self.lists = {"path": list(data.get("ExclusionPath") or []),
+                          "process": list(data.get("ExclusionProcess") or []),
+                          "app": list(data.get("AllowedApps") or [])}
+            self.lists_loaded = True
+            self.lists_status.configure(text="Listes chargées", fg=GREEN)
+            self._render_lists()
+            self.set_status("Listes lues", GREEN)
+        self.run_bg(lambda: dc.run_elevated([], read_lists=True), done, self._elevation_error,
+                    busy_text="Lecture des listes (demande administrateur)…")
+
+    def _render_lists(self):
+        if not hasattr(self, "list_boxes"):
+            return
+        for kind, lb in self.list_boxes.items():
+            lb.delete(0, "end")
+            current = list(self.lists[kind])
+            for key in self.pending:
+                if key.startswith(f"list:{kind}:"):
+                    _, _, op, value = key.split(":", 3)
+                    if op == "add" and value not in current:
+                        current.append(value)
+            for v in current:
+                tag = ""
+                if f"list:{kind}:add:{v}" in self.pending:
+                    tag = "   (à ajouter)"
+                elif f"list:{kind}:remove:{v}" in self.pending:
+                    tag = "   (à retirer)"
+                lb.insert("end", v + tag)
+                if tag:
+                    lb.itemconfigure("end", fg=AMBER)
+            if not current and not self.lists_loaded:
+                lb.insert("end", "— cliquez sur « Afficher les listes » pour voir le contenu actuel —")
+                lb.itemconfigure("end", fg=MUTED)
+
+    def _list_change(self, kind: str, add: bool, value: str):
+        names = {"path": "Exclusion dossier", "process": "Exclusion processus", "app": "Application autorisée"}
+        opposite = f"list:{kind}:{'remove' if add else 'add'}:{value}"
+        if opposite in self.pending:          # annule l'opération inverse en attente
+            self.pending.pop(opposite)
+        else:
+            key = f"list:{kind}:{'add' if add else 'remove'}:{value}"
+            self.pending[key] = (f"{names[kind]} {'+' if add else '−'} {value}", dc.cmd_list(kind, add, value))
+        self._render_lists()
+        self._update_pending_bar()
+
+    def _list_add(self, kind: str):
+        if kind == "path":
+            v = filedialog.askdirectory(title="Dossier à exclure", parent=self.root)
+        elif kind == "app":
+            v = filedialog.askopenfilename(title="Application à autoriser", parent=self.root,
+                                           filetypes=[("Programmes", "*.exe"), ("Tous les fichiers", "*.*")])
+        else:
+            v = simpledialog.askstring(APP_NAME, "Nom du programme à exclure (ex. node.exe) :", parent=self.root)
+        if v:
+            self._list_change(kind, True, str(Path(v)) if kind != "process" else v.strip())
+
+    def _list_remove(self, kind: str):
+        lb = self.list_boxes[kind]
+        sel = lb.curselection()
+        if not sel:
+            return
+        v = lb.get(sel[0]).replace("   (à ajouter)", "").replace("   (à retirer)", "")
+        if v.startswith("—"):
+            return
+        if f"list:{kind}:add:{v}" in self.pending:
+            self.pending.pop(f"list:{kind}:add:{v}")
+            self._render_lists()
+            self._update_pending_bar()
+        else:
+            self._list_change(kind, False, v)
+
+    # ================================================================ application des modifications
+    def _update_pending_bar(self):
+        n = len(self.pending)
+        if n:
+            self.pending_label.configure(text=f"{n} modification{'s' if n > 1 else ''} Defender en attente")
+            self.pending_bar.grid(row=1, column=1, sticky="ew")
+        else:
+            self.pending_bar.grid_remove()
+
+    def cancel_pending(self):
+        self.pending.clear()
+        self._sync_defender_widgets()
+        self._update_pending_bar()
+        self.set_status("Modifications annulées")
+
+    def apply_pending(self):
+        if not self.pending:
+            return
+        steps = list(self.pending.values())
+        list_ops = [k for k in self.pending if k.startswith("list:")]
+
+        def done(results: list[dc.StepResult]):
+            failed = [r for r in results if not r.ok and r.label != "lecture"]
+            data = next((r.data for r in results if r.data), None)
+            if data:
+                self.lists = {"path": list(data.get("ExclusionPath") or []),
+                              "process": list(data.get("ExclusionProcess") or []),
+                              "app": list(data.get("AllowedApps") or [])}
+                self.lists_loaded = True
+            if failed:
+                details = "\n".join(f"• {r.label}\n   {r.message}" for r in failed)
+                messagebox.showwarning(APP_NAME, f"{len(steps) - len(failed)} modification(s) appliquée(s), "
+                                                 f"{len(failed)} en échec :\n\n{details}", parent=self.root)
+            else:
+                self.set_status(f"{len(steps)} modification(s) appliquée(s)", GREEN)
+            self.refresh_defender()
+        self.run_bg(lambda: dc.run_elevated(steps, read_lists=bool(list_ops) or self.lists_loaded), done,
+                    self._elevation_error, busy_text="Application en cours (demande administrateur)…")
+
+    def _elevation_error(self, exc: Exception):
+        if isinstance(exc, dc.ElevationCancelled):
+            self.set_status("Demande administrateur refusée : rien n'a été modifié", AMBER)
+        else:
+            self.set_status(f"Erreur : {exc}", RED)
+            messagebox.showerror(APP_NAME, str(exc), parent=self.root)
+
+    # ================================================================ démarrage
+    def _tree(self, parent, cols, height=10):
+        style = ttk.Style(self.root)
+        style.configure("SL.Treeview", font=font(9), rowheight=W.px(24))
+        style.configure("SL.Treeview.Heading", font=font(9, True))
+        frame = tk.Frame(parent, bg=CARD)
+        tree = ttk.Treeview(frame, columns=[c[0] for c in cols], show="headings", style="SL.Treeview", height=height)
+        for key, title, width, stretch in cols:
+            tree.heading(key, text=title, anchor="w")
+            tree.column(key, width=W.px(width), anchor="w", stretch=stretch)
+        vsb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        return frame, tree
+
+    def _page_startup(self):
+        outer, body = self._page("Programmes au démarrage",
+                                 "Tout ce qui se lance automatiquement avec Windows. Saint-Lambert signale chaque "
+                                 "nouvel ajout ; ici vous pouvez tout passer en revue et désactiver ce qui est inutile "
+                                 "ou suspect. La désactivation est réversible.")
+        c = Card(body, "En service")
+        top = tk.Frame(c, bg=CARD)
+        button(top, "Actualiser", self.load_startup).pack(side="left")
+        button(top, "Désactiver la sélection", self._startup_disable, "accent").pack(side="left", padx=6)
+        self.startup_filter = tk.StringVar(value="")
+        tk.Label(top, text="Filtrer :", font=font(9), bg=CARD, fg=MUTED).pack(side="left", padx=(12, 4))
+        ent = tk.Entry(top, textvariable=self.startup_filter, font=font(9), relief="flat", highlightthickness=1,
+                       highlightbackground=BORDER, width=18)
+        ent.pack(side="left", ipady=2)
+        self.startup_filter.trace_add("write", lambda *_: self._render_startup())
+        self.startup_status = tk.Label(top, text="", font=font(9), bg=CARD, fg=MUTED)
+        self.startup_status.pack(side="left", padx=10)
+        c.add_widget(top, pady=(8, 6))
+        frame, self.startup_tree = self._tree(c, [("type", "Type", 170, False), ("name", "Nom", 200, True),
+                                                  ("cmd", "Commande", 300, True)], height=12)
+        self.startup_tree.tag_configure("system", foreground=MUTED)
+        self.startup_tree.bind("<Double-1>", self._startup_detail)
+        c.add_widget(frame, pady=(0, 6))
+        tk.Label(c, text="En gris : services intégrés à Windows (jamais signalés). Double-clic : détail.",
+                 font=font(8), bg=CARD, fg=MUTED, anchor="w").grid(row=c._row, column=0, sticky="w", padx=16, pady=(0, 12))
+        c._row += 1
+        self._pack_card(c)
+
+        c = Card(body, "Désactivés par Saint-Lambert")
+        frame, self.disabled_tree = self._tree(c, [("type", "Type", 170, False), ("name", "Nom", 200, True),
+                                                   ("date", "Désactivé le", 150, False)], height=5)
+        c.add_widget(frame, pady=(8, 6))
+        bb = tk.Frame(c, bg=CARD)
+        button(bb, "Réactiver la sélection", self._startup_enable).pack(side="left")
+        button(bb, "Nouvelle référence", self._startup_rebaseline).pack(side="left", padx=6)
+        tk.Label(bb, text="« Nouvelle référence » : accepte tout ce qui démarre actuellement.", font=font(8),
+                 bg=CARD, fg=MUTED).pack(side="left", padx=6)
+        c.add_widget(bb)
+        self._pack_card(c)
+        return outer
+
+    def load_startup(self):
+        self.startup_status.configure(text="Lecture en cours…", fg=MUTED)
+
+        def done(entries):
+            self.startup_entries = {e.key: e for e in entries}
+            self.startup_loaded = True
+            self._render_startup()
+            self.startup_status.configure(text=f"{len(entries)} éléments", fg=MUTED)
+        self.run_bg(persistence.collect, done)
+
+    def _render_startup(self):
+        tree = self.startup_tree
+        tree.delete(*tree.get_children())
+        flt = self.startup_filter.get().lower().strip()
+        order = {"run": 0, "startup": 1, "task": 2, "extension": 3, "service": 4}
+        for e in sorted(self.startup_entries.values(), key=lambda e: (order.get(e.category, 9), e.name.lower())):
+            if flt and flt not in f"{e.name} {e.command} {e.label}".lower():
+                continue
+            tree.insert("", "end", iid=e.key, values=(e.label, e.name, e.command),
+                        tags=("system",) if e.trusted_location else ())
+        dt = self.disabled_tree
+        dt.delete(*dt.get_children())
+        for d in persistence.disabled_list():
+            dt.insert("", "end", iid=d["key"], values=(persistence.CATEGORY_LABELS.get(d["category"], ""),
+                                                       d["name"], d.get("disabled_at", "")))
+
+    def _startup_detail(self, _e):
+        sel = self.startup_tree.selection()
+        e = self.startup_entries.get(sel[0]) if sel else None
+        if e:
+            messagebox.showinfo(APP_NAME, f"Type : {e.label}\nNom : {e.name}\nEmplacement : {e.location}\n"
+                                          f"Commande : {e.command}", parent=self.root)
+
+    def _startup_disable(self):
+        sel = self.startup_tree.selection()
+        e = self.startup_entries.get(sel[0]) if sel else None
+        if not e:
+            messagebox.showinfo(APP_NAME, "Sélectionnez d'abord un élément.", parent=self.root)
+            return
+        warn = ("\n\nAttention : c'est un service de Windows. Le désactiver peut empêcher Windows de fonctionner "
+                "correctement." if e.trusted_location else "")
+        if not messagebox.askyesno(APP_NAME, f"Désactiver « {e.name} » ?\n\n{e.label} — {e.command}{warn}",
+                                   parent=self.root, icon="warning" if warn else "question"):
+            return
+
+        def done(msg):
+            self.startup_status.configure(text=msg, fg=GREEN)
+            self.load_startup()
+        self.run_bg(lambda: persistence.disable(e), done, self._startup_error)
+
+    def _startup_enable(self):
+        sel = self.disabled_tree.selection()
+        if not sel:
+            return
+
+        def done(msg):
+            self.startup_status.configure(text=msg, fg=GREEN)
+            self.load_startup()
+        self.run_bg(lambda: persistence.enable(sel[0]), done, self._startup_error)
+
+    def _startup_rebaseline(self):
+        if messagebox.askyesno(APP_NAME, "Accepter tout ce qui démarre actuellement comme normal ?\n\n"
+                                         "Seuls les ajouts futurs seront signalés.", parent=self.root):
+            self.run_bg(persistence.reset_baseline,
+                        lambda n: self.startup_status.configure(text=f"Nouvelle référence : {n} éléments", fg=GREEN))
+
+    def _startup_error(self, exc):
+        if isinstance(exc, dc.ElevationCancelled):
+            self.startup_status.configure(text="Demande administrateur refusée : rien n'a été modifié", fg=AMBER)
+        else:
+            self.startup_status.configure(text=f"Échec : {exc}", fg=RED)
+
+    # ================================================================ caméra et micro
+    def _page_privacy(self):
+        outer, body = self._page("Caméra et micro",
+                                 "Saint-Lambert lit le journal d'accès tenu par Windows : il sait quel programme allume "
+                                 "la caméra ou le micro, et quand. Un programme inconnu déclenche une alerte.")
+        c = Card(body)
+        self.priv_cam = tk.Label(c, text="", font=font(12, True), bg=CARD, anchor="w")
+        c.add_widget(self.priv_cam, pady=(14, 2))
+        self.priv_mic = tk.Label(c, text="", font=font(12, True), bg=CARD, anchor="w")
+        c.add_widget(self.priv_mic, pady=(0, 14))
+        self._pack_card(c)
+
+        c = Card(body, "Interrupteurs")
+        self.tg_cam_device, self.st_cam_device = c.add_row(
+            "Caméra activée",
+            "Désactivée : Windows ne voit plus la webcam du tout, aucun programme ne peut l'allumer. "
+            "Demande administrateur.", lambda p: ToggleSwitch(p, False, self._set_cam_device))
+        self.tg_cam_consent, _ = c.add_row(
+            "Caméra autorisée pour les programmes",
+            "Blocage plus léger, sans droits administrateur (applications et programmes de bureau).",
+            lambda p: ToggleSwitch(p, True, lambda v: self._set_consent("webcam", v)))
+        self.tg_mic_consent, _ = c.add_row(
+            "Micro autorisé pour les programmes",
+            "Désactivé : aucune application ni aucun programme de bureau ne peut écouter.",
+            lambda p: ToggleSwitch(p, True, lambda v: self._set_consent("microphone", v)))
+        self._cfg_toggle(c, "privacy_watch", "Surveiller la caméra et le micro",
+                         "Alerte dès qu'un programme non autorisé les allume (contrôle toutes les 3 secondes).")
+        self._cfg_toggle(c, "privacy_notify_all", "Prévenir aussi pour les programmes autorisés",
+                         "Une simple notification à chaque utilisation (visio, appel…).")
+        self._pack_card(c)
+
+        c = Card(body, "Programmes qui les ont utilisés")
+        frame, self.priv_tree = self._tree(c, [("dev", "Appareil", 80, False), ("name", "Programme", 200, True),
+                                               ("last", "Dernière utilisation", 150, False),
+                                               ("state", "État", 170, False)], height=7)
+        self.priv_tree.tag_configure("inuse", foreground=RED)
+        self.priv_tree.tag_configure("allowed", foreground=GREEN)
+        c.add_widget(frame, pady=(8, 6))
+        bb = tk.Frame(c, bg=CARD)
+        button(bb, "Actualiser", self.load_privacy).pack(side="left")
+        button(bb, "Autoriser", lambda: self._privacy_allow(True)).pack(side="left", padx=6)
+        button(bb, "Retirer l'autorisation", lambda: self._privacy_allow(False)).pack(side="left")
+        self.priv_status = tk.Label(bb, text="", font=font(9), bg=CARD, fg=MUTED)
+        self.priv_status.pack(side="left", padx=10)
+        c.add_widget(bb)
+        self._pack_card(c)
+        tk.Label(body, text="Seule protection absolue : un cache physique sur la webcam (quelques euros).",
+                 font=font(9), bg=BG, fg=MUTED, anchor="w").pack(fill="x", padx=28, pady=(0, 20))
+        self.priv_usages: dict[str, privacy.Usage] = {}
+        return outer
+
+    def load_privacy(self):
+        def read():
+            return privacy.cameras(), privacy.consent("webcam"), privacy.consent("microphone"), privacy.usages()
+
+        def done(res):
+            cams, cam_c, mic_c, usages = res
+            self.cfg = config.load()
+            allowed = set(self.cfg.get("privacy_allowed", []))
+            enabled = privacy.camera_enabled(cams)
+            cam_users = [u.name for u in usages if u.device == "webcam" and u.in_use]
+            mic_users = [u.name for u in usages if u.device == "microphone" and u.in_use]
+            if enabled is None:
+                t, col = "📷  Caméra : aucune webcam détectée", MUTED
+            elif not enabled:
+                t, col = "📷  Caméra : désactivée (aucun programme ne peut l'allumer)", GREEN
+            elif cam_users:
+                t, col = f"📷  Caméra : ALLUMÉE par {', '.join(cam_users)}", RED
+            else:
+                t, col = "📷  Caméra : éteinte" + (" — bloquée pour les programmes" if cam_c["apps"] == "Deny" else ""), GREEN
+            self.priv_cam.configure(text=t, fg=col)
+            if mic_users:
+                t, col = f"🎙  Micro : UTILISÉ par {', '.join(mic_users)}", RED
+            elif mic_c["apps"] == "Deny" and mic_c["desktop"] == "Deny":
+                t, col = "🎙  Micro : bloqué pour tous les programmes", GREEN
+            else:
+                t, col = "🎙  Micro : inactif", GREEN
+            self.priv_mic.configure(text=t, fg=col)
+            self.tg_cam_device.set(bool(enabled))
+            self.tg_cam_device.set_enabled(enabled is not None)
+            self.st_cam_device.configure(text="")
+            self.tg_cam_consent.set(cam_c["apps"] != "Deny" or cam_c["desktop"] != "Deny")
+            self.tg_mic_consent.set(mic_c["apps"] != "Deny" or mic_c["desktop"] != "Deny")
+            tree = self.priv_tree
+            tree.delete(*tree.get_children())
+            self.priv_usages = {u.key: u for u in usages}
+            for u in usages:
+                state = "EN COURS" if u.in_use else ("autorisé" if u.key in allowed else "—")
+                tags = ("inuse",) if u.in_use else (("allowed",) if u.key in allowed else ())
+                tree.insert("", "end", iid=u.key, tags=tags, values=(
+                    u.device_label, u.name, time.strftime("%d/%m/%Y %H:%M", time.localtime(u.last_start)), state))
+            self.priv_status.configure(text=f"{len(usages)} programme(s) dans le journal" if usages
+                                       else "Aucun programme n'a jamais utilisé la caméra ni le micro", fg=MUTED)
+        self.run_bg(read, done)
+
+    def _set_cam_device(self, on: bool):
+        self.st_cam_device.configure(text="● demande administrateur…")
+
+        def done(_):
+            self.set_status("Caméra " + ("activée" if on else "désactivée"), GREEN)
+            self.load_privacy()
+
+        def err(e):
+            self.tg_cam_device.set(not on)
+            self.st_cam_device.configure(text="")
+            self._elevation_error(e)
+        self.run_bg(lambda: privacy.set_camera_enabled(on), done, err)
+
+    def _set_consent(self, device: str, on: bool):
+        try:
+            privacy.set_consent(device, on)
+        except OSError as e:
+            self.set_status(f"Erreur : {e}", RED)
+            return
+        self.set_status(f"{'Caméra' if device == 'webcam' else 'Micro'} {'autorisé(e)' if on else 'bloqué(e)'} "
+                        "pour les programmes", GREEN)
+        self.load_privacy()
+
+    def _privacy_allow(self, allow: bool):
+        sel = self.priv_tree.selection()
+        if not sel:
+            return
+        key = sel[0]
+
+        def change(cfg):
+            lst = [k for k in cfg.get("privacy_allowed", []) if k != key]
+            if allow:
+                lst.append(key)
+            cfg["privacy_allowed"] = lst
+        self.cfg = config.update(change)
+        self.load_privacy()
+
+    # ================================================================ quarantaine
+    def _page_quarantine(self):
+        outer, body = self._page("Quarantaine",
+                                 "Les fichiers isolés sont stockés brouillés : ils ne peuvent ni s'ouvrir ni "
+                                 "s'exécuter. Restaurez-les seulement si vous êtes sûr qu'ils sont sans danger.")
+        c = Card(body, "Fichiers isolés")
+        frame, self.q_tree = self._tree(c, [("date", "Date", 150, False), ("name", "Fichier", 220, True),
+                                            ("reason", "Raison", 300, True), ("size", "Taille", 80, False)], height=10)
+        self.q_tree.bind("<Double-1>", self._quarantine_detail)
+        c.add_widget(frame, pady=(8, 6))
+        bb = tk.Frame(c, bg=CARD)
+        button(bb, "Restaurer", self._q_restore).pack(side="left")
+        button(bb, "Supprimer définitivement", self._q_delete, "danger").pack(side="left", padx=6)
+        self.q_status = tk.Label(bb, text="", font=font(9), bg=CARD, fg=MUTED)
+        self.q_status.pack(side="left", padx=10)
+        c.add_widget(bb)
+        self._pack_card(c)
+
+        c = Card(body, "Fichiers autorisés",
+                 "Fichiers que vous avez déclarés sûrs (« Autoriser ce fichier »). Saint-Lambert ne les signale plus ; "
+                 "Defender continue de les analyser.")
+        row = tk.Frame(c, bg=CARD)
+        self.allow_lb = tk.Listbox(row, height=4, font=font(9), relief="flat", highlightthickness=1,
+                                   highlightbackground=BORDER, activestyle="none")
+        self.allow_lb.pack(side="left", fill="x", expand=True)
+        button(row, "Retirer", self._allow_remove).pack(side="left", padx=(8, 0), anchor="n")
+        c.add_widget(row, pady=(8, 14))
+        self._pack_card(c)
+        return outer
+
+    @staticmethod
+    def _size(n: int) -> str:
+        for unit in ("o", "Ko", "Mo", "Go"):
+            if n < 1024:
+                return f"{n:.0f} {unit}"
+            n /= 1024
+        return f"{n:.1f} To"
+
+    def load_quarantine(self):
+        self.q_tree.delete(*self.q_tree.get_children())
+        self.q_items = {i.id: i for i in quarantine.list_items()}
+        for i in self.q_items.values():
+            self.q_tree.insert("", "end", iid=i.id, values=(i.date, i.name, i.reason, self._size(i.size)))
+        self.q_status.configure(text=f"{len(self.q_items)} fichier(s)", fg=MUTED)
+        self.cfg = config.load()
+        self.allow_lb.delete(0, "end")
+        names = self._names_by_sha()
+        for sha in self.cfg.get("allowlist_sha256", []):
+            self.allow_lb.insert("end", f"{names.get(sha, 'fichier')}   —   {sha[:16]}…")
+
+    @staticmethod
+    def _names_by_sha() -> dict:
+        names = {}
+        try:
+            for line in logs.REPORTS_FILE.read_text(encoding="utf-8").splitlines()[-2000:]:
+                r = json.loads(line)
+                if r.get("sha256"):
+                    names[r["sha256"]] = Path(r.get("path", "")).name
+        except (OSError, json.JSONDecodeError):
+            pass
+        return names
+
+    def _quarantine_detail(self, _e):
+        sel = self.q_tree.selection()
+        i = self.q_items.get(sel[0]) if sel else None
+        if i:
+            messagebox.showinfo(APP_NAME, f"Fichier : {i.original_path}\nRaison : {i.reason}\nSHA-256 : {i.sha256}\n"
+                                          f"Taille : {self._size(i.size)}\nIsolé le : {i.date}", parent=self.root)
+
+    def _q_restore(self):
+        sel = self.q_tree.selection()
+        i = self.q_items.get(sel[0]) if sel else None
+        if not i:
+            return
+        if not messagebox.askyesno(APP_NAME, f"Restaurer « {i.name} » ?\n\nRaison de l'isolement : {i.reason}\n\n"
+                                             "Ne le faites que si vous êtes sûr que le fichier est sans danger.",
+                                   parent=self.root, icon="warning"):
+            return
+        allow = messagebox.askyesno(APP_NAME, "Autoriser aussi ce fichier pour qu'il ne soit plus signalé ?",
+                                    parent=self.root)
+        try:
+            dest = quarantine.restore(i.id)
+        except OSError as e:
+            messagebox.showerror(APP_NAME, f"Restauration impossible : {e}", parent=self.root)
+            return
+        if allow:
+            self.cfg = config.update(lambda c: c["allowlist_sha256"].append(i.sha256)
+                                     if i.sha256 not in c["allowlist_sha256"] else None)
+        self.load_quarantine()
+        self.q_status.configure(text=f"Restauré : {dest}", fg=GREEN)
+
+    def _q_delete(self):
+        sel = self.q_tree.selection()
+        i = self.q_items.get(sel[0]) if sel else None
+        if i and messagebox.askyesno(APP_NAME, f"Supprimer définitivement « {i.name} » ?\n\nCette action est irréversible.",
+                                     parent=self.root, icon="warning"):
+            quarantine.delete(i.id)
+            self.load_quarantine()
+            self.q_status.configure(text="Supprimé définitivement", fg=GREEN)
+
+    def _allow_remove(self):
+        sel = self.allow_lb.curselection()
+        if not sel:
+            return
+        sha_list = list(self.cfg.get("allowlist_sha256", []))
+        sha = sha_list[sel[0]]
+        self.cfg = config.update(lambda c: c.__setitem__("allowlist_sha256",
+                                                         [x for x in c["allowlist_sha256"] if x != sha]))
+        self.load_quarantine()
+
+    # ================================================================ historique
+    def _page_history(self):
+        outer = tk.Frame(self.content, bg=BG)
+        tk.Label(outer, text="Historique des analyses", font=font(18, True), bg=BG, fg=TEXT, anchor="w").pack(
+            fill="x", padx=28, pady=(22, 0))
+        tk.Label(outer, text="Les 500 dernières analyses. Double-clic pour le détail.", font=font(10), bg=BG,
+                 fg=MUTED, anchor="w").pack(fill="x", padx=28, pady=(2, 10))
+        bar = tk.Frame(outer, bg=BG)
+        bar.pack(fill="x", padx=28, pady=(0, 8))
+        self.hist_filter = tk.StringVar(value="tout")
+        for val, lbl in (("tout", "Tout"), ("alertes", "Alertes seulement")):
+            tk.Radiobutton(bar, text=lbl, value=val, variable=self.hist_filter, bg=BG, font=font(9),
+                           command=self.load_history).pack(side="left", padx=(0, 10))
+        button(bar, "Effacer l'historique", self._clear_history, "danger", BG).pack(side="right")
+        button(bar, "Ouvrir le journal", lambda: open_path(logs.LOG_FILE) if logs.LOG_FILE.exists() else None,
+               "normal", BG).pack(side="right", padx=6)
+        button(bar, "Actualiser", self.load_history, "normal", BG).pack(side="right")
+
+        style = ttk.Style(self.root)
+        style.configure("SL.Treeview", font=font(9), rowheight=W.px(24))
+        style.configure("SL.Treeview.Heading", font=font(9, True))
+        frame = tk.Frame(outer, bg=BG)
+        frame.pack(fill="both", expand=True, padx=28, pady=(0, 20))
+        cols = ("date", "verdict", "file", "detail")
+        self.hist = ttk.Treeview(frame, columns=cols, show="headings", style="SL.Treeview")
+        for col, title, w in (("date", "Date", 160), ("verdict", "Verdict", 100), ("file", "Fichier", 260),
+                              ("detail", "Détail", 360)):
+            self.hist.heading(col, text=title, anchor="w")
+            self.hist.column(col, width=w, anchor="w", stretch=col in ("file", "detail"))
+        for v, color in VERDICT_COLORS.items():
+            self.hist.tag_configure(v, foreground=color)
+        vsb = ttk.Scrollbar(frame, orient="vertical", command=self.hist.yview)
+        self.hist.configure(yscrollcommand=vsb.set)
+        self.hist.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        self.hist.bind("<Double-1>", self._history_detail)
+        self.hist_rows: dict[str, dict] = {}
+        return outer
+
+    def load_history(self):
+        self.hist.delete(*self.hist.get_children())
+        self.hist_rows.clear()
+        if not logs.REPORTS_FILE.exists():
+            return
+        try:
+            lines = logs.REPORTS_FILE.read_text(encoding="utf-8").splitlines()[-500:]
+        except OSError:
+            return
+        only_alerts = self.hist_filter.get() == "alertes"
+        for line in reversed(lines):
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            verdict = r.get("verdict", "propre")
+            if only_alerts and verdict == "propre":
+                continue
+            f = r.get("findings") or []
+            detail = f"{f[0]['source']} : {f[0]['detail']}" if f else ("; ".join(r.get("notes") or []) or "—")
+            iid = self.hist.insert("", "end", values=(r.get("date", ""), verdict.capitalize(),
+                                                      Path(r.get("path", "")).name, detail), tags=(verdict,))
+            self.hist_rows[iid] = r
+
+    def _history_detail(self, _e):
+        sel = self.hist.selection()
+        if not sel:
+            return
+        r = self.hist_rows.get(sel[0], {})
+        lines = [f"Fichier : {r.get('path')}", f"Verdict : {r.get('verdict')}", f"Date : {r.get('date')}",
+                 f"SHA-256 : {r.get('sha256') or '—'}"]
+        if r.get("origin"):
+            lines.append(f"Téléchargé depuis : {r['origin']}")
+        for f in r.get("findings") or []:
+            lines.append(f"• {f['source']} ({f['severity']}) : {f['detail']}")
+        for n in r.get("notes") or []:
+            lines.append(f"note : {n}")
+        messagebox.showinfo(APP_NAME, "\n".join(lines), parent=self.root)
+
+    def _clear_history(self):
+        if messagebox.askyesno(APP_NAME, "Effacer tout l'historique des analyses ?", parent=self.root):
+            logs.REPORTS_FILE.unlink(missing_ok=True)
+            self.load_history()
+
+    # ================================================================ à propos
+    def _page_about(self):
+        outer, body = self._page("À propos", "Compagnon léger de Microsoft Defender, fait à Liège.")
+        c = Card(body, f"{APP_NAME} {__version__}",
+                 "Saint Lambert, patron de Liège : c'est autour du lieu de son martyre que la ville s'est construite.")
+        info = [("Configuration", config.CONFIG_FILE), ("Journal", logs.LOG_FILE),
+                ("Historique", logs.REPORTS_FILE), ("Vos règles YARA", self.cfg["yara_rules_dir"]),
+                ("Règles livrées", BUILTIN_RULES_DIR), ("Script Defender épuré", DEFENDER_SCRIPT)]
+        grid = tk.Frame(c, bg=CARD)
+        for i, (k, v) in enumerate(info):
+            tk.Label(grid, text=k, font=font(9, True), bg=CARD, fg=TEXT, anchor="w").grid(row=i, column=0, sticky="w", pady=2)
+            tk.Label(grid, text=str(v), font=font(9), bg=CARD, fg=MUTED, anchor="w").grid(row=i, column=1, sticky="w",
+                                                                                         padx=12, pady=2)
+        c.add_widget(grid, pady=(10, 6))
+        br = tk.Frame(c, bg=CARD)
+        button(br, "Ouvrir le dossier des données", lambda: open_path(config.APP_DIR)).pack(side="left")
+        c.add_widget(br, pady=(4, 14))
+        self._pack_card(c)
+        c = Card(body, "Mises à jour",
+                 "Saint-Lambert vérifie chaque jour si une nouvelle version a été publiée sur votre dépôt GitHub, "
+                 "et la propose dans le menu de l'icône. L'installateur est vérifié (SHA-256) avant d'être lancé.")
+        self._cfg_toggle(c, "auto_update_check", "Vérifier automatiquement", "")
+        rr = tk.Frame(c, bg=CARD)
+        tk.Label(rr, text="Dépôt GitHub (propriétaire/nom)", font=font(9, True), bg=CARD, fg=TEXT).pack(side="left")
+        self.repo_var = tk.StringVar(value=updater.update_repo(self.cfg))
+        tk.Entry(rr, textvariable=self.repo_var, font=font(10), relief="flat", highlightthickness=1,
+                 highlightbackground=BORDER, width=12).pack(side="left", padx=8, fill="x", expand=True, ipady=3)
+        button(rr, "Enregistrer", lambda: self._save_cfg("update_repo", self.repo_var.get().strip(),
+                                                         "dépôt de mise à jour")).pack(side="left")
+        c.add_widget(rr, pady=(0, 4))
+        ur = tk.Frame(c, bg=CARD)
+        button(ur, "Vérifier maintenant", self._check_update).pack(side="left")
+        self.btn_install_update = button(ur, "Installer la mise à jour", self._install_update, "primary")
+        self.update_status = tk.Label(ur, text=f"Version installée : {__version__}", font=font(9), bg=CARD, fg=MUTED)
+        self.update_status.pack(side="left", padx=10)
+        c.add_widget(ur)
+        self._pack_card(c)
+
+        c = Card(body, "Ce que fait Saint-Lambert",
+                 "1. Repère les noms trompeurs (facture.pdf.exe) et les programmes déguisés en image ou en PDF.\n"
+                 "2. Vérifie l'empreinte des fichiers auprès de MalwareBazaar (abuse.ch, Suisse).\n"
+                 "3. Applique des règles YARA contre les techniques d'attaque courantes.\n"
+                 "4. Isole les fichiers dangereux en quarantaine (restauration possible).\n"
+                 "5. Signale tout programme qui s'ajoute au démarrage de Windows.\n"
+                 "6. Surveille la caméra et le micro, et les coupe d'un clic.\n"
+                 "7. Pilote Microsoft Defender, qui reste le moteur antivirus principal.\n\n"
+                 "Pas de VPN, pas d'« optimiseur », pas de publicité.")
+        c.add_widget(tk.Frame(c, bg=CARD, height=4))
+        self._pack_card(c)
+        return outer
+
+    def _check_update(self):
+        self.update_status.configure(text="Vérification…", fg=MUTED)
+        self.btn_install_update.pack_forget()
+
+        def done(upd):
+            self.available_update = upd
+            if upd is None:
+                self.update_status.configure(text=f"Vous avez la dernière version ({__version__}).", fg=GREEN)
+            else:
+                self.update_status.configure(text=f"Version {upd.version} disponible.", fg=AMBER)
+                if FROZEN:
+                    self.btn_install_update.pack(side="left", padx=(8, 0), before=self.update_status)
+
+        def err(e):
+            self.update_status.configure(text=f"{e}", fg=RED)
+        self.run_bg(lambda: updater.check_app(config.load()), done, err)
+
+    def _install_update(self):
+        upd = self.available_update
+        if not upd or not messagebox.askyesno(
+                APP_NAME, f"Installer la version {upd.version} ?\n\nSaint-Lambert va se fermer puis redémarrer tout seul.",
+                parent=self.root):
+            return
+
+        def done(_):
+            self.root.destroy()
+        self.run_bg(lambda: updater.install(updater.download_installer(upd)), done, self._elevation_error,
+                    busy_text=f"Téléchargement de la version {upd.version}…")
+
+    # ================================================================ fermeture
+    def _on_close(self):
+        if self.pending and not messagebox.askyesno(
+                APP_NAME, f"{len(self.pending)} modification(s) Defender ne sont pas appliquées.\n\nFermer quand même ?",
+                parent=self.root):
+            return
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+def _focus_existing() -> bool:
+    """Si la fenêtre est déjà ouverte, la ramène au premier plan."""
+    if not IS_WINDOWS:
+        return False
+    import ctypes
+    hwnd = ctypes.windll.user32.FindWindowW(None, WINDOW_TITLE)
+    if hwnd:
+        ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+        return True
+    return False
+
+
+def main():
+    if _focus_existing():
+        return
+    SettingsApp().run()
