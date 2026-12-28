@@ -273,3 +273,27 @@ rule Bonne_deux { strings: $b = "BONNE-DEUX" condition: $b and Aide }
     compiled, cleaned, dropped = updater.compile_tolerant(text)
     assert sorted(dropped) == ["DITEKSHEN_Cassee_aussi", "ELASTIC_Cassee"]
     assert sorted(r.identifier for r in compiled) == ["Aide", "Bonne_deux", "SIGNATURE_BASE_Bonne"]
+
+
+# ---------------------------------------------------------------- DNS4EU
+def test_dns_mode_detection():
+    from saintlambert import dns_protect as d
+    assert d.detect_mode([]) == "box"
+    assert d.detect_mode(["192.168.1.1"]) == "box"
+    assert d.detect_mode(["86.54.11.1", "86.54.11.201"]) == "protective"
+    assert d.detect_mode(["86.54.11.13"]) == "noads"
+    assert d.detect_mode(["86.54.11.1", "8.8.8.8"]) == "box"          # mélange : pas une protection complète
+
+
+def test_dns_steps_and_restore():
+    from saintlambert import dns_protect as d
+    wifi = d.Adapter("Wi-Fi", "Intel", 12, "Up", ["192.168.1.1"], [], "", "")
+    eth = d.Adapter("Ethernet", "Realtek", 7, "Disconnected", ["1.1.1.1"], [], "1.1.1.1,1.0.0.1", "")
+    steps = d.apply_steps("protective", [wifi, eth])
+    cmds = " ".join(c for _, c in steps)
+    assert "-InterfaceIndex 12" in cmds and "-InterfaceIndex 7" in cmds
+    assert "'2a13:1001::86:54:11:1'" in cmds and "protective.joindns4.eu" in cmds   # IPv6 et DoH inclus
+    backup = {"12": {"static4": "", "static6": ""}, "7": {"static4": "1.1.1.1,1.0.0.1", "static6": ""}}
+    rest = dict((lbl, c) for lbl, c in d.restore_steps([wifi, eth], backup))
+    assert any("-InterfaceIndex 12 -ResetServerAddresses" in c for c in rest.values())          # box : automatique
+    assert any("-InterfaceIndex 7 -ServerAddresses @('1.1.1.1', '1.0.0.1')" in c for c in rest.values())  # réglage manuel conservé

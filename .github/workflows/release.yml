@@ -17,9 +17,9 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -57,14 +57,14 @@ jobs:
             "$h  $($_.Name)" | Set-Content "$($_.FullName).sha256" -NoNewline
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: installateur
           path: SaintLambert/dist/SaintLambert-Setup-*
 
       - name: Publier la version
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             SaintLambert/dist/SaintLambert-Setup-*.exe

@@ -11,15 +11,23 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.3.4** installée (28/12, 17:49) via la mise à jour automatique |
+| Saint-Lambert | **1.3.4** installée (28/12, 17:49). **1.4.0** prête à publier (DNS4EU) |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
 | Règles YARA | ✅ 8 règles maison + **5 064 règles YARA-Forge** (version 20261227, 27 incompatibles écartées), stockées brouillées. Aucune nouvelle détection Defender (toujours 12, toutes anciennes) |
 | Mises à jour automatiques | Actives : dépôt `Dide300/saint-lambert`, vérification quotidienne |
-| Webcam | Jamais utilisée depuis la réinstallation de Windows. Prévu : la désactiver (Réglages → Caméra et micro) |
+| Webcam | ✅ **Désactivée** le 28/12 (Réglages → Caméra et micro). Jamais utilisée depuis la réinstallation de Windows. Saint-Lambert surveille quand même toute tentative de la rallumer |
 
 ---
 
 ## Historique des versions
+
+### 1.4.0 — 28/12/2026
+- **Navigation : DNS4EU** (nouvelle page). C'est le résolveur DNS financé par l'Union européenne : il refuse de donner l'adresse des sites malveillants et frauduleux. Trois choix : « Box », « DNS4EU », « DNS4EU + anti-pub ».
+  - Appliqué au Wi-Fi et à l'Ethernet, en **IPv4 et IPv6** (sinon l'IPv6 de la box contournerait le filtre). Docker, WSL et les VPN ne sont pas touchés.
+  - DNS chiffré (DoH) enregistré pour les adresses DNS4EU.
+  - Configuration d'origine sauvegardée ; « Box » la rétablit (DNS automatiques, ou réglage manuel d'origine).
+  - Après application, la connexion est testée ; si Internet ne répond plus, Saint-Lambert propose de revenir en arrière.
+- **GitHub Actions passées à Node.js 24** : `checkout@v6`, `setup-python@v6`, `upload-artifact@v6`, `action-gh-release@v3`. Fin de l'avertissement « Node.js 20 is deprecated ».
 
 ### 1.3.4 — 28/12/2026
 - **Bug de la 1.3.3** : le repérage du début des règles échouait quand une ligne vide les précède, ce qui est le cas dans le vrai paquet (`'NoneType' object has no attribute 'group'`). Corrigé, avec un test reprenant la mise en page réelle de YARA-Forge.
@@ -88,7 +96,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - **Mettre à jour à la main :** avant la 1.3.1, quitter Saint-Lambert (clic droit sur le bouclier → Quitter) avant de lancer l'installateur. Ce n'est plus nécessaire à partir de la 1.3.1.
 - **Toujours vérifier la version** : la première ligne de `build.ps1` affiche la version construite. Plusieurs fois, un ancien zip a été pris par erreur.
 - **PowerShell 5.1** abîme les guillemets imbriqués passés aux programmes externes : passer par une variable (`$u = gh api user | ConvertFrom-Json`).
-- **Avertissement GitHub « Node.js 20 is deprecated »** : sans conséquence pour l'instant.
+- **Avertissement GitHub « Node.js 20 is deprecated »** : corrigé en 1.4.0.
 - **Les fichiers de règles YARA en clair sont pris pour des virus par Defender** : ne jamais les laisser en clair sur le disque (stockage brouillé depuis la 1.3.2).
 - **Claude peut lire les alertes et le journal sur le PC** (lecture seule, `%APPDATA%\SaintLambert`), et copier les nouvelles versions dans `C:\Antivirus-Saint-Lambert`.
 
@@ -103,9 +111,10 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 **Priorité 2 : à finir**
 - [x] Publier sur GitHub (fait le 28/12)
-- [ ] Désactiver la webcam (Réglages → Caméra et micro)
-- [ ] DNS4EU (filtrage européen des sites dangereux), idéalement sur la box
-- [ ] Mettre à jour les actions GitHub (avertissement Node.js 20)
+- [x] Désactiver la webcam (fait le 28/12)
+- [x] DNS4EU dans Saint-Lambert (1.4.0) — reste à l'activer : Réglages → Navigation
+- [ ] DNS4EU sur la box (protège aussi téléphones et tablettes)
+- [x] Mettre à jour les actions GitHub (Node.js 24, 1.4.0)
 
 **Priorité 3 : nouveaux modules Saint-Lambert**
 - [ ] Bilan de sécurité (intégrité de la mémoire, BitLocker, Secure Boot, pare-feu, UAC, mises à jour Windows)

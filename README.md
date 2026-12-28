@@ -72,6 +72,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 | **Exclusions** | Dossiers et processus exclus, applications autorisées par l'anti-ransomware (lecture et modification) |
 | **Démarrage** | Tout ce qui se lance avec Windows (registre Run, dossiers Démarrage, tâches planifiées, services, extensions de navigateur) ; désactiver / réactiver |
 | **Caméra et micro** | Qui les a utilisés et quand ; couper la caméra (périphérique désactivé) ou bloquer caméra et micro pour tous les programmes ; programmes autorisés |
+| **Navigation** | DNS4EU (Union européenne) : refuse les sites dangereux ; « Box », « DNS4EU » ou « DNS4EU + anti-pub », une demande administrateur, test automatique de la connexion |
 | **Quarantaine** | Fichiers isolés (restaurer, supprimer définitivement) et fichiers que vous avez autorisés |
 | **Historique** | Toutes les analyses, avec un filtre « alertes seulement » et le détail au double-clic |
 
@@ -164,7 +165,7 @@ cd SaintLambert
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Le résultat : `dist\SaintLambert-Setup-1.3.0.exe`. L'installateur contient deux exécutables, `SaintLambert.exe` (graphique) et `saintlambert-cli.exe` (console), ainsi que le script Defender épuré. Il s'installe dans `C:\Program Files\Saint-Lambert`, un dossier protégé : un logiciel malveillant sans droits administrateur ne peut pas le modifier.
+Le résultat : `dist\SaintLambert-Setup-1.4.0.exe`. L'installateur contient deux exécutables, `SaintLambert.exe` (graphique) et `saintlambert-cli.exe` (console), ainsi que le script Defender épuré. Il s'installe dans `C:\Program Files\Saint-Lambert`, un dossier protégé : un logiciel malveillant sans droits administrateur ne peut pas le modifier.
 
 **À savoir :** un `.exe` non signé déclenche l'avertissement SmartScreen « Windows a protégé votre ordinateur » (cliquez sur *Informations complémentaires → Exécuter quand même*). Il arrive aussi qu'un antivirus se méfie d'un exécutable PyInstaller neuf. Pour une diffusion plus large, il faudra un certificat de signature de code.
 
