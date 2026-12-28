@@ -11,15 +11,20 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.3.0** publiée et installée depuis GitHub (empreinte SHA-256 vérifiée) |
+| Saint-Lambert | **1.3.1** installée par la mise à jour automatique (28/12, sans souci). **1.3.2** prête à publier |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
-| Règles YARA | 8 règles maison + YARA-Forge « core » (téléchargées et compilées le 15/12) |
+| Règles YARA | 8 règles maison + YARA-Forge « core » (~5 090 règles). ⚠ Defender supprimait le fichier depuis le 19/12 : corrigé en 1.3.2 |
 | Mises à jour automatiques | Actives : dépôt `Dide300/saint-lambert`, vérification quotidienne |
 | Webcam | Jamais utilisée depuis la réinstallation de Windows. Prévu : la désactiver (Réglages → Caméra et micro) |
 
 ---
 
 ## Historique des versions
+
+### 1.3.2 — 28/12/2026
+- **Règles YARA-Forge supprimées par Defender (depuis le 19/12)** : un fichier de règles contient des extraits de vrais logiciels malveillants, et Defender le mettait en quarantaine. YARA était donc souvent indisponible (« Invalid argument »). Désormais, les règles sont compilées **en mémoire** et stockées **brouillées** (`.slr`) : Defender n'y reconnaît plus rien, et aucune exclusion n'est nécessaire.
+- **7 fausses alertes de démarrage (28/12)** : utilitaires ASUS (installés avec un pilote signé, dans `DriverStore`) et mises à jour d'Edge et de Chrome. Ils sont désormais reconnus, et les alertes se ferment toutes seules.
+- **Cause de ces 7 alertes** : après la mise à jour automatique, Saint-Lambert redémarrait **en administrateur**. Il voyait alors des tâches planifiées invisibles en temps normal. Corrigé : l'installateur est lancé sans élévation forcée et relance Saint-Lambert avec les droits normaux.
 
 ### 1.3.1 — 28/12/2026
 - **Installateur :** il ferme désormais Saint-Lambert tout seul (icône, réglages, alertes) avant la mise à jour. Avant, il fallait quitter le programme à la main, sinon les fichiers restaient verrouillés.
@@ -73,6 +78,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - **Toujours vérifier la version** : la première ligne de `build.ps1` affiche la version construite. Plusieurs fois, un ancien zip a été pris par erreur.
 - **PowerShell 5.1** abîme les guillemets imbriqués passés aux programmes externes : passer par une variable (`$u = gh api user | ConvertFrom-Json`).
 - **Avertissement GitHub « Node.js 20 is deprecated »** : sans conséquence pour l'instant.
+- **Les fichiers de règles YARA en clair sont pris pour des virus par Defender** : ne jamais les laisser en clair sur le disque (stockage brouillé depuis la 1.3.2).
+- **Claude peut lire les alertes et le journal sur le PC** (lecture seule, `%APPDATA%\SaintLambert`), et copier les nouvelles versions dans `C:\Antivirus-Saint-Lambert`.
 
 ---
 

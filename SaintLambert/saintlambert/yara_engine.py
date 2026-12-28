@@ -47,20 +47,32 @@ class YaraEngine:
             if yara is None:
                 self.error = "module yara-python non installé"
                 return
-            sources = {}
+            sources, skipped = {}, []
             for idx, d in enumerate(self.rules_dirs):
                 if not d.is_dir():
                     continue
                 for p in sorted(d.glob("**/*")):
-                    if p.suffix.lower() in (".yar", ".yara"):
-                        ns = f"d{idx}_" + p.relative_to(d).with_suffix("").as_posix().replace("/", "_")
-                        sources[ns] = str(p)
+                    suffix = p.suffix.lower()
+                    if suffix not in (".yar", ".yara", ".slr"):
+                        continue
+                    ns = f"d{idx}_" + p.relative_to(d).with_suffix("").as_posix().replace("/", "_")
+                    try:
+                        data = p.read_bytes()
+                    except OSError as e:          # fichier bloqué ou supprimé par l'antivirus
+                        skipped.append(f"{p.name} ({e.strerror or e})")
+                        continue
+                    if suffix == ".slr":
+                        from .quarantine import scramble
+                        data = scramble(data)
+                    sources[ns] = data.decode("utf-8", errors="replace")
             if not sources:
                 self.error = "aucune règle trouvée"
                 return
             try:
-                self.rules = yara.compile(filepaths=sources)
+                self.rules = yara.compile(sources=sources)
                 self.count = len(sources)
+                if skipped:
+                    self.error = "illisible(s), ignoré(s) : " + ", ".join(skipped)
             except yara.Error as e:
                 self.error = f"erreur de compilation : {e}"
 

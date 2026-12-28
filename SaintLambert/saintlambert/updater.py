@@ -28,7 +28,10 @@ API = "https://api.github.com/repos/{repo}/releases/latest"
 HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": f"SaintLambert/{__version__}"}
 STATE_FILE = APP_DIR / "updates.json"
 YARA_FORGE_REPO = "YARAHQ/yara-forge"
-RULES_FILE = COMMUNITY_RULES_DIR / "yara-forge-core.yar"
+# Stockées BROUILLÉES : un fichier de règles YARA contient des extraits de vrais logiciels malveillants
+# (c'est ce qu'il recherche) et Microsoft Defender le mettait en quarantaine.
+RULES_FILE = COMMUNITY_RULES_DIR / "yara-forge-core.slr"
+LEGACY_RULES_FILE = COMMUNITY_RULES_DIR / "yara-forge-core.yar"
 RULES_MAX_AGE = 7 * 24 * 3600
 
 
@@ -112,7 +115,9 @@ def install(installer: Path) -> None:
     """Lance l'installateur en mode silencieux (demande administrateur)."""
     if not FROZEN:
         raise RuntimeError("Version développeur : mettez à jour avec install.ps1")
-    os.startfile(str(installer), "runas", "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS")  # type: ignore[attr-defined]
+    # Lancé SANS « runas » : l'installateur demande lui-même les droits administrateur, et peut ainsi
+    # relancer Saint-Lambert ensuite avec les droits normaux de l'utilisateur (et non en administrateur).
+    os.startfile(str(installer), "open", "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS")  # type: ignore[attr-defined]
 
 
 def app_check_due(hours: int = 24) -> bool:
@@ -138,18 +143,19 @@ def _extract_rules(blob: bytes) -> bytes:
 
 
 def install_rules(rules_text: bytes, version: str) -> int:
-    """Compile les règles à l'essai, puis les met en place. Retourne le nombre de règles."""
+    """Compile les règles à l'essai EN MÉMOIRE, puis les enregistre brouillées. Retourne le nombre de règles."""
     import yara
-    COMMUNITY_RULES_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = COMMUNITY_RULES_DIR / "nouvelles-regles.tmp"
-    tmp.write_bytes(rules_text)
+    from .quarantine import scramble
     try:
-        compiled = yara.compile(filepath=str(tmp))
+        compiled = yara.compile(source=rules_text.decode("utf-8", errors="replace"))
     except yara.Error as e:
-        tmp.unlink(missing_ok=True)
         raise RuntimeError(f"Règles rejetées (ne compilent pas) : {e}")
     count = sum(1 for _ in compiled)
+    COMMUNITY_RULES_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = RULES_FILE.with_suffix(".tmp")
+    tmp.write_bytes(scramble(rules_text))
     os.replace(tmp, RULES_FILE)
+    LEGACY_RULES_FILE.unlink(missing_ok=True)
     _save_state(rules={"version": version, "updated": time.time(), "count": count})
     return count
 

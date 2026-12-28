@@ -43,6 +43,11 @@ def _xor_block(block: bytes, offset: int) -> bytes:
     return (int.from_bytes(block, "little") ^ int.from_bytes(key, "little")).to_bytes(n, "little")
 
 
+def scramble(data: bytes) -> bytes:
+    """Brouille / débrouille un contenu en mémoire (opération symétrique)."""
+    return _xor_block(data, 0) if data else data
+
+
 def _xor_stream(src: Path, dst: Path, hash_input: bool) -> str:
     """Copie src -> dst en brouillant/débrouillant (opération symétrique). Retourne le SHA-256 du contenu clair."""
     h = hashlib.sha256()

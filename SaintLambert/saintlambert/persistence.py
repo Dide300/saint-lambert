@@ -44,6 +44,12 @@ _TRUSTED_RUN_DIRS = ("\\microsoft\\edge\\", "\\microsoft\\edgewebview\\", "\\mic
                      "\\microsoft\\edgecore\\")
 
 
+# Programmes de mise à jour d'Edge et de Chrome (tâches recréées à chaque version)
+_TRUSTED_UPDATER_TASKS = ("microsoftedgeupdatetaskmachine", "microsoftedgeupdatetaskuser", "googleupdatertask",
+                          "googleupdatetaskmachine", "googleupdatetaskuser")
+_TRUSTED_UPDATER_DIRS = ("\\microsoft\\edgeupdate\\", "\\google\\googleupdater\\", "\\google\\update\\")
+
+
 def normalize_key(key: str) -> str:
     """Remplace les identifiants {GUID} aléatoires par {*} : un renouvellement n'est pas un ajout."""
     return _GUID.sub("{*}", key.lower())
@@ -73,9 +79,13 @@ class Entry:
         if self.category == "service":
             windir = os.environ.get("SystemRoot", r"C:\Windows").lower()
             return cmd.startswith(windir) or cmd.startswith(r"\systemroot")
+        if self.category in ("task", "service") and "\\windows\\system32\\driverstore\\filerepository\\" in cmd:
+            return True                    # logiciel livré avec un pilote signé (ex. utilitaires ASUS)
         if self.category == "task":
-            loc = self.location.lower()
-            return any(p in loc for p in _TRUSTED_TASK_PATHS) and cmd.startswith("com {")
+            loc, name = self.location.lower(), self.name.lower()
+            if any(p in loc for p in _TRUSTED_TASK_PATHS) and cmd.startswith("com {"):
+                return True
+            return name.startswith(_TRUSTED_UPDATER_TASKS) and any(d in cmd for d in _TRUSTED_UPDATER_DIRS)
         if self.category == "run" and "runonce" in self.location.lower():
             name = self.name.lower()
             return name.startswith(_TRUSTED_RUN_PREFIXES) and any(d in cmd for d in _TRUSTED_RUN_DIRS)

@@ -124,6 +124,14 @@ def test_install_rules(tmp_path):
         z.writestr("LICENSE.txt", "x")
     assert updater.install_rules(updater._extract_rules(buf.getvalue()), "v-test") == 2
     assert updater.rules_info()["version"] == "v-test" and not updater.rules_due()
+    # Stockées brouillées : un antivirus ne peut pas y reconnaître d'extraits de logiciels malveillants
+    stored = updater.RULES_FILE.read_bytes()
+    assert b"rule A" not in stored and b"A1" not in stored
+    eng = YaraEngine([updater.RULES_FILE.parent])
+    assert eng.available and eng.count == 1, eng.error
+    f = tmp_path / "x.bin"
+    f.write_bytes(b"...A1...")
+    assert [h.rule for h in eng.scan(f)] == ["A"]
 
 
 # ---------------------------------------------------------------- analyseur et configuration
@@ -192,3 +200,19 @@ def test_privacy_filetime_and_names():
     assert seen["webcam|c:\\x\\cam.exe"].in_use
     privacy._add(seen, privacy.Usage("webcam", "jamais", False, 0, 0, False))
     assert len(seen) == 1                                              # jamais utilisé : ignoré
+
+
+def test_vendor_tasks_trusted():
+    # Tâches réelles relevées sur le PC (28/12) : pilote ASUS et mises à jour Edge / Chrome
+    asus = persistence.Entry("task|\\asus update checker 2.0", "task", "ASUS Update Checker 2.0",
+                             r'"C:\WINDOWS\System32\DriverStore\FileRepository\asussci2.inf_amd64_9dcd\ASUSSoftwareManager\AsusUpdateChecker.exe"',
+                             "\\", "machine")
+    edge = persistence.Entry("task|\\microsoftedgeupdatetaskmachineua{*}", "task",
+                             "MicrosoftEdgeUpdateTaskMachineUA{05163D19-3865-43E4-BAD5-5B772EBEDD19}",
+                             r"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe /ua", "\\", "machine")
+    google = persistence.Entry("task|\\googlesystem\\googleupdater\\x", "task", "GoogleUpdaterTaskSystem160.0.8193.0{x}",
+                               r'"C:\Program Files (x86)\Google\GoogleUpdater\160.0.8193.0\updater.exe" --wake', "\\", "machine")
+    fake = persistence.Entry("task|\\microsoftedgeupdatetaskmachinecore", "task", "MicrosoftEdgeUpdateTaskMachineCore",
+                             r"C:\Users\x\AppData\Local\Temp\evil.exe", "\\", "machine")
+    assert asus.trusted_location and edge.trusted_location and google.trusted_location
+    assert not fake.trusted_location          # un faux nom ne suffit pas : l'emplacement compte
