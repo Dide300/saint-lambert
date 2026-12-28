@@ -2,7 +2,7 @@
 ; Compilé par build.ps1 (ISCC.exe /DAppVersion=x.y.z installer.iss)
 
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.3.1"
 #endif
 
 [Setup]
@@ -65,6 +65,19 @@ Filename: "taskkill.exe"; Parameters: "/F /IM SaintLambert.exe"; Flags: runhidde
 Filename: "{app}\SaintLambert.exe"; Parameters: "setup-user --remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveUserSetup"
 
 [Code]
+{ Ferme Saint-Lambert (icône, réglages, alertes) avant de remplacer ses fichiers }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM SaintLambert.exe', '', SW_HIDE,
+       ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM saintlambert-cli.exe', '', SW_HIDE,
+       ewWaitUntilTerminated, ResultCode);
+  Sleep(800);   { laisse Windows libérer les fichiers }
+  Result := '';
+end;
+
 function UserSetupArgs(Param: String): String;
 begin
   if WizardIsTaskSelected('autostart') then Result := '--autostart on' else Result := '--autostart off';

@@ -1,0 +1,99 @@
+# Saint-Lambert — fichier d'avancement
+
+Projet de Serge (Liège) : Microsoft Defender réglé au maximum, plus **Saint-Lambert**, un compagnon léger dans la barre des tâches.
+Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC : `C:\Antivirus-Saint-Lambert`
+
+---
+
+## État actuel (28/12/2026)
+
+| Élément | État |
+|---|---|
+| AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
+| Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
+| Saint-Lambert | **1.3.0** publiée et installée depuis GitHub (empreinte SHA-256 vérifiée) |
+| MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
+| Règles YARA | 8 règles maison + YARA-Forge « core » (téléchargées et compilées le 15/12) |
+| Mises à jour automatiques | Actives : dépôt `Dide300/saint-lambert`, vérification quotidienne |
+| Webcam | Jamais utilisée depuis la réinstallation de Windows. Prévu : la désactiver (Réglages → Caméra et micro) |
+
+---
+
+## Historique des versions
+
+### 1.3.1 — 28/12/2026
+- **Installateur :** il ferme désormais Saint-Lambert tout seul (icône, réglages, alertes) avant la mise à jour. Avant, il fallait quitter le programme à la main, sinon les fichiers restaient verrouillés.
+- Ajout de ce fichier d'avancement.
+
+### 1.3.0 — 28/12/2026
+- **Caméra et micro :** surveillance toutes les 3 s à partir du journal d'accès de Windows. Alerte si un programme non autorisé les allume, avec « Couper la caméra / Bloquer le micro », « Autoriser » et « Fermer le programme ».
+- Nouvelle page de réglages « Caméra et micro » : état en direct, interrupteurs, historique, programmes autorisés.
+- **Première publication sur GitHub :** la construction automatique (GitHub Actions) a réussi du premier coup (tests + installateur + Release).
+
+### 1.2.1 — 15/12/2026 (installée le 18/12 par copie directe des fichiers)
+- **Fausses alertes de démarrage corrigées :** les tâches Windows `\SoftLanding\` (astuces et centre de notifications) et les nettoyages d'Edge (`msedge_cleanup_…`) sont reconnus.
+- Les identifiants `{GUID}` renouvelés par Windows ne sont plus pris pour de nouveaux programmes.
+- Bouton « Tout autoriser » pour les alertes de démarrage ; les anciennes alertes devenues inutiles se ferment toutes seules.
+
+### 1.2.0 — 15/12/2026
+- **Quarantaine :** fichiers isolés et brouillés, restauration possible ; option de quarantaine automatique.
+- **Centre d'alertes :** fenêtre en bas à droite avec boutons d'action.
+- **Surveillance du démarrage :** clés Run, dossiers Démarrage, tâches planifiées, services, extensions Chrome/Edge/Brave/Firefox. Désactivation réversible.
+- **Mises à jour :** règles YARA-Forge chaque semaine ; application via les Releases GitHub.
+- Construction automatique avec GitHub Actions, 12 tests automatiques.
+
+### 1.1.1 — 07/12/2026
+- Nouvelle icône : bouclier rouge et jaune liégeois avec la **crosse d'évêque** de saint Lambert.
+
+### 1.1.0 — 07/12/2026
+- **Fenêtre de réglages** avec interrupteurs On/Off (fin des fichiers texte à modifier).
+- Pilotage de Defender depuis l'interface : modifications groupées, **une seule demande administrateur**.
+- Fenêtre d'analyse pour le menu « Envoyer vers ».
+- **Installateur `.exe`** (PyInstaller + Inno Setup), installé dans `C:\Program Files\Saint-Lambert`.
+
+### 1.0.0 — 30/11/2026 (d'abord nommé « Sentinelle », renommé Saint-Lambert le 01/12)
+- Script **Defender épuré** (PowerShell), avec sauvegarde de l'état d'origine et mode Restore.
+- Outil de barre des tâches : surveillance des Téléchargements, MalwareBazaar, YARA, analyse Defender.
+
+### Correctifs du script Defender épuré — 07/12/2026
+- Compatibilité avec Windows PowerShell 5.1 (`[ordered]`, variables en conflit, liste ASR vide).
+- Nouveau mode anti-ransomware `Keep` (par défaut) : il conserve le réglage actuel.
+
+---
+
+## Informations utiles
+
+- **Publier une nouvelle version** (après que Claude a mis les fichiers dans `C:\Antivirus-Saint-Lambert`) :
+  ```powershell
+  cd C:\Antivirus-Saint-Lambert
+  git add . ; git commit -m "Saint-Lambert x.y.z" ; git tag vx.y.z ; git push origin main vx.y.z
+  ```
+  Le PC propose la mise à jour dans le menu du bouclier sous 24 h, ou tout de suite via Réglages → À propos → « Vérifier maintenant ».
+- **Mettre à jour à la main :** avant la 1.3.1, quitter Saint-Lambert (clic droit sur le bouclier → Quitter) avant de lancer l'installateur. Ce n'est plus nécessaire à partir de la 1.3.1.
+- **Toujours vérifier la version** : la première ligne de `build.ps1` affiche la version construite. Plusieurs fois, un ancien zip a été pris par erreur.
+- **PowerShell 5.1** abîme les guillemets imbriqués passés aux programmes externes : passer par une variable (`$u = gh api user | ConvertFrom-Json`).
+- **Avertissement GitHub « Node.js 20 is deprecated »** : sans conséquence pour l'instant.
+
+---
+
+## Feuille de route
+
+**Priorité 1 : les vrais trous**
+- [ ] Sauvegarde automatique vers OVHcloud Object Storage (versions conservées et verrouillage des objets : résiste aux ransomwares)
+- [ ] Compte Windows standard au quotidien, administrateur réservé aux installations
+- [ ] Gestionnaire de mots de passe (KeePassXC ou Proton Pass) + double authentification (e-mail, GitHub, OVH)
+
+**Priorité 2 : à finir**
+- [x] Publier sur GitHub (fait le 28/12)
+- [ ] Désactiver la webcam (Réglages → Caméra et micro)
+- [ ] DNS4EU (filtrage européen des sites dangereux), idéalement sur la box
+- [ ] Mettre à jour les actions GitHub (avertissement Node.js 20)
+
+**Priorité 3 : nouveaux modules Saint-Lambert**
+- [ ] Bilan de sécurité (intégrité de la mémoire, BitLocker, Secure Boot, pare-feu, UAC, mises à jour Windows)
+- [ ] Logiciels obsolètes (winget) avec mise à jour en un clic
+- [ ] Surveillance réseau : programme inconnu qui se connecte à Internet
+- [ ] Analyse automatique des clés USB
+- [ ] Vérification des liens (URLhaus)
+- [ ] Rapport hebdomadaire
+- [ ] Signature de l'exécutable (fin de l'avertissement SmartScreen)
