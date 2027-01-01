@@ -66,7 +66,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 
 | Page | Contenu |
 |---|---|
-| **Bilan de sécurité** | 12 points de contrôle de Windows (Defender, mises à jour, logiciels à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
+| **Bilan de sécurité** | 15 points de contrôle de Windows (Defender, mises à jour, logiciels à jour, pare-feu, accès à distance, verrouillage des comptes, connexion non détournée, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
 | **Saint-Lambert** | Surveillance des téléchargements, rapport hebdomadaire, clé abuse.ch (bouton « Obtenir une clé gratuite »), quarantaine automatique, surveillance du démarrage, MalwareBazaar (clé + bouton Tester), règles YARA (dont YARA-Forge), démarrage avec Windows, menu Envoyer vers. Les changements sont **enregistrés immédiatement**. |
 | **Defender** | État de la protection, mise à jour des signatures, protection réseau, PUA, cloud renforcé, échantillons, notifications, anti-ransomware (Désactivé / Audit / Activé), autoriser une application, profil complet ou restauration |
 | **Règles ASR** | Les 16 règles, chacune réglable sur Désactivé / Audit / Activé, plus un bouton « Tout selon la recommandation » |
@@ -111,6 +111,16 @@ La première page des réglages vérifie les protections de Windows, **sans droi
 | DNS4EU | Navigation protégée active |
 
 La barre des tâches refait ce bilan **toutes les 6 heures**. Si un point correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre. Elle se ferme toute seule une fois le point corrigé.
+
+### Anti-intrusion
+
+Les intrusions les plus répandues en 2026 passent par la victime elle-même. Saint-Lambert en déjoue trois :
+
+- **ClickFix** : une fausse page (« Je ne suis pas un robot », « mise à jour requise ») copie en cachette une commande dans le presse-papiers et demande de la coller dans Exécuter (Win+R) ou le Terminal. Saint-Lambert repère la commande **dès qu'elle est copiée** et prévient avant qu'elle soit collée (« Vider le presse-papiers »).
+- **Prise en main à distance** : alerte dès qu'AnyDesk, TeamViewer, Assistance rapide, RustDesk… démarre, l'outil favori des arnaques au faux conseiller. « Fermer » ou « C'est moi, autoriser ».
+- **Attaques contre Defender** : alerte si une exclusion est ajoutée (« Retirer l'exclusion »), si une protection est coupée, et à chaque détection.
+
+Le bilan de sécurité vérifie aussi que le Bureau à distance est fermé, que les comptes se verrouillent après plusieurs mauvais mots de passe, et que la connexion n'est pas détournée (fichier hosts, proxy).
 
 ### Rapport hebdomadaire
 
@@ -181,6 +191,7 @@ saintlambert-cli software         # logiciels à mettre à jour
 saintlambert-cli network --refresh # connexions actuelles + listes de serveurs malveillants
 saintlambert-cli link https://…    # vérifier un lien (URLhaus)
 saintlambert-cli report           # rapport des 7 derniers jours
+saintlambert-cli intrusion        # vérifier les gardes anti-intrusion
 ```
 
 Code de sortie de `scan` : 0 si tout est propre, 1 si au moins un élément est à vérifier.

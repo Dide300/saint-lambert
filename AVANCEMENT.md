@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.8.0** installée le 01/01/2027. **1.8.1** prête à publier (fausses alertes) |
+| Saint-Lambert | **1.8.1** installée le 01/01/2027. **1.9.0** prête à publier (anti-intrusion) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
 | Réseau | ✅ Validé sur le PC : 15 connexions lues (IPv4 et IPv6), **4 509 serveurs malveillants** dans les listes (ThreatFox 4 508, Feodo 1). URLhaus répond avec la clé abuse.ch. Le DNS chiffré vers DNS4EU (86.54.11.1:443) est bien visible |
@@ -26,6 +26,21 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.9.0 — 01/01/2027
+- **Anti-intrusion** (nouvelle carte dans la page Saint-Lambert), contre les techniques les plus répandues en 2026 :
+  - **Garde ClickFix** : le presse-papiers est surveillé. Dès qu'une page web y copie une commande dangereuse (télécharger et exécuter, commande encodée, mshta, regsvr32, commande déguisée en « vérification anti-robot »…), une alerte prévient **avant** qu'elle soit collée dans Exécuter (Win+R) ou le Terminal, avec « Vider le presse-papiers ». L'historique d'Exécuter est aussi vérifié, au cas où. Les commandes PowerShell ordinaires (git, winget…) ne déclenchent rien.
+  - **Prise en main à distance** : alerte dès qu'AnyDesk, TeamViewer, Assistance rapide, RustDesk, ScreenConnect… démarre (une quarantaine d'outils), même s'il est signé. Boutons « Fermer » et « C'est moi, autoriser ».
+  - **Attaques contre Defender** : le journal de Defender est lu chaque minute. Alerte si une **exclusion** est ajoutée (bouton « Retirer l'exclusion »), si une protection est coupée, si la protection contre les falsifications bloque une tentative, et à chaque **détection**. Les actions bloquées par les règles ASR et l'anti-rançongiciel vont dans le rapport. Les changements faits par Saint-Lambert lui-même sont reconnus.
+- **Bilan de sécurité : 15 points** (au lieu de 12) :
+  - « Accès à distance fermé » : Bureau à distance, Assistance à distance, serveur SSH, ports d'accès à distance ouverts (VNC, TeamViewer, AnyDesk…). Bouton « Fermer (administrateur) ».
+  - « Verrouillage après mauvais mots de passe » : bouton « Activer » (10 essais).
+  - « Connexion non détournée » : fichier hosts (sites importants redirigés, comme une banque ou Google), proxy imposé, proxy système.
+  - Les deux premiers points, et celui-ci, sont surveillés toutes les 6 h comme les autres.
+- Rapport hebdomadaire : nouvelles alertes (ClickFix, prise en main à distance, Defender) et nombre d'actions bloquées par Defender.
+- Ligne de commande : `saintlambert-cli intrusion` vérifie que les trois gardes fonctionnent.
+- **Publication en deux temps** : les tests tournaient déjà à chaque envoi sur GitHub, mais le tag partait en même temps. Désormais, on envoie d'abord, on attend que les tests passent, puis on crée le tag (voir « Informations utiles »).
+- 47 tests automatiques.
 
 ### 1.8.1 — 01/01/2027
 - **Fausse alerte réseau corrigée** : Chrome était signalé comme « contactant un serveur malveillant connu » (216.198.79.1, source ThreatFox). Cette adresse appartient à **Vercel**, un hébergeur qui sert des milliers de sites sur la même adresse : il suffit qu'un seul site malveillant y soit hébergé pour qu'elle figure dans les listes. Les adresses partagées des grands hébergeurs (Vercel, Cloudflare, Fastly, GitHub Pages, Netlify) sont désormais ignorées. Le filtrage par nom de site reste assuré par DNS4EU et URLhaus.
@@ -143,10 +158,12 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ## Informations utiles
 
-- **Publier une nouvelle version** (après que Claude a mis les fichiers dans `C:\Antivirus-Saint-Lambert`) :
+- **Publier une nouvelle version** (après que Claude a mis les fichiers dans `C:\Antivirus-Saint-Lambert`), en deux temps depuis la 1.9.0 :
   ```powershell
   cd C:\Antivirus-Saint-Lambert
-  git add . ; git commit -m "Saint-Lambert x.y.z" ; git tag vx.y.z ; git push origin main vx.y.z
+  git add . ; git commit -m "Saint-Lambert x.y.z" ; git push      # 1. envoi : GitHub lance les tests
+  gh run watch                                                     #    attendre ✓ (sinon, corriger d'abord)
+  git tag vx.y.z ; git push origin vx.y.z ; gh run watch          # 2. publication de la version
   ```
   Le PC propose la mise à jour dans le menu du bouclier sous 24 h, ou tout de suite via Réglages → À propos → « Vérifier maintenant ».
 - **Mettre à jour à la main :** avant la 1.3.1, quitter Saint-Lambert (clic droit sur le bouclier → Quitter) avant de lancer l'installateur. Ce n'est plus nécessaire à partir de la 1.3.1.
@@ -182,4 +199,27 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - [x] Analyse automatique des clés USB (1.6.0)
 - [x] Vérification des liens (URLhaus) (1.7.0)
 - [x] Rapport hebdomadaire (1.8.0)
-- [ ] Signature de l'exécutable (fin de l'avertissement SmartScreen)
+- [—] Signature de l'exécutable : **abandonnée** (décision du 01/01/2027). Signer ne supprime plus l'avertissement SmartScreen tout de suite (la réputation doit s'accumuler, même avec un certificat EV). L'avertissement n'apparaît qu'à la **première installation** sur chaque PC : les mises à jour automatiques ne passent pas par SmartScreen. Option gratuite gardée en réserve : SignPath Foundation (projets open source).
+
+**Priorité 4 : prochaines versions (proposées le 01/01/2027)**
+
+*1.9.0 : petits ajouts, très rentables*
+- [x] **Surveiller les attaques contre Defender** (1.9.0) : lire le journal de Defender (événements de changement de configuration) et alerter si une exclusion est ajoutée ou une protection coupée (premier geste de beaucoup de logiciels malveillants). Détections de Defender ajoutées aux alertes et au rapport hebdomadaire.
+- [x] **Détournement de connexion** (1.9.0) : nouveau point du bilan « Connexion non détournée » (fichier `hosts`, proxy imposé, DNS modifié), avec alerte en cas de changement. Complète DNS4EU.
+- [x] **Anti-intrusion (tendances 2026)** (1.9.0) :
+  - **Garde ClickFix** : surveiller le presse-papiers et prévenir aussitôt si une page web y a copié une commande dangereuse (PowerShell encodé, `iex`/`irm`, `mshta`, `curl … | …`) avant qu'elle soit collée dans Exécuter (Win+R) ou le Terminal ; contrôle a posteriori de l'historique d'Exécuter (RunMRU).
+  - **Outils de prise en main à distance** : alerte dès qu'AnyDesk, TeamViewer, Assistance rapide, ScreenConnect, RustDesk… démarre ou se connecte, même s'il est signé (arnaques au faux support bancaire ou technique), avec bouton « Couper ».
+  - **Portes d'entrée** : nouveau point du bilan « Accès à distance fermé » (Bureau à distance, Assistance à distance, serveur SSH, ports ouverts à tout le réseau) et verrouillage du compte après plusieurs mauvais mots de passe.
+  - Voleurs de mots de passe et de cookies (infostealers) : laissés à Defender et aux règles ASR (détection au niveau du noyau, hors de portée d'un outil léger).
+- [x] **Tests GitHub à chaque envoi** (1.9.0 : ils existaient déjà ; la publication se fait maintenant en deux temps) (pas seulement à la publication d'une version) : les erreurs propres à Windows apparaissent avant de créer le tag.
+
+*2.0 : la sauvegarde*
+- [ ] **Sauvegarde intégrée** : chiffrée et versionnée, vers un disque USB externe (lancée automatiquement au branchement), puis OVHcloud plus tard. Nextcloud n'est pas une sauvegarde : un rançongiciel chiffrerait aussi la copie synchronisée.
+- [ ] **Fichiers-pièges anti-rançongiciel** : faux documents cachés dans Documents ; s'ils sont modifiés, alerte et arrêt du programme responsable. Double la protection des dossiers de Defender.
+
+*Entretien*
+- [ ] Découper la fenêtre de réglages (près de 2 000 lignes dans un seul fichier) en un fichier par page.
+- [ ] Point « Pilotes » dans le bilan : pilotes en attente dans Windows Update, pilote graphique de plus de 2 ans, BIOS très ancien.
+
+*Déconseillé* (contraire à l'esprit « sans artifices ») : moteur antivirus maison, VPN, « nettoyeur » ou « optimiseur ». Defender reste le moteur ; Saint-Lambert reste le compagnon léger qui surveille autour.
+

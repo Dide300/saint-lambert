@@ -63,6 +63,11 @@ DEFAULTS: dict = {
     "network_threat_lists": True,      # comparer les connexions aux serveurs malveillants connus (abuse.ch)
     "network_ignored_ips": [],         # adresses signalées que vous avez choisi d'ignorer
     "urlhaus_enabled": True,           # vérifier le lien d'origine des téléchargements (URLhaus)
+    # --- 1.9 : anti-intrusion
+    "clipguard": True,                 # garde ClickFix : commande dangereuse copiée dans le presse-papiers
+    "rmm_watch": True,                 # alerte quand un outil de prise en main à distance démarre
+    "rmm_allowed": [],                 # outils autorisés (nom lisible, ex. « TeamViewer »)
+    "defender_watch": True,            # exclusions ajoutées, protections coupées, détections de Defender
     # --- 1.8 : rapport hebdomadaire
     "weekly_report": True,             # un rapport chaque semaine
     "report_weekday": 0,               # 0 = lundi … 6 = dimanche

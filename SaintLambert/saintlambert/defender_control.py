@@ -291,7 +291,9 @@ def run_elevated(steps: list[tuple[str, str]], read_lists: bool = False) -> list
     if len(params) > 32000:
         raise RuntimeError("Trop de modifications d'un coup : appliquez-les en deux fois")
 
+    _mark_own()
     _shell_execute_runas(params, show=0, wait=True)
+    _mark_own()
     try:
         raw = json.loads(out_file.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
@@ -311,4 +313,17 @@ def run_profile_script(mode: str = "Apply", ransomware: str = "Keep") -> int:
         raise FileNotFoundError(f"Script introuvable : {DEFENDER_SCRIPT}")
     params = (f'-NoProfile -ExecutionPolicy Bypass -NoExit -File "{DEFENDER_SCRIPT}" -Mode {mode}'
               + (f" -RansomwareMode {ransomware}" if mode == "Apply" else ""))
-    return _shell_execute_runas(params, show=1, wait=True, timeout_s=3600)
+    _mark_own()
+    try:
+        return _shell_execute_runas(params, show=1, wait=True, timeout_s=3600)
+    finally:
+        _mark_own()
+
+
+def _mark_own() -> None:
+    """Signale à la surveillance de Defender que le changement vient de Saint-Lambert lui-même."""
+    try:
+        from .defender_watch import mark_own_change
+        mark_own_change()
+    except Exception:
+        pass

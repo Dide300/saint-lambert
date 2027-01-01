@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
@@ -29,10 +30,10 @@ OK, WARN, BAD, UNKNOWN = "ok", "warn", "bad", "unknown"
 STATUS_LABEL = {OK: "Correct", WARN: "À améliorer", BAD: "À corriger", UNKNOWN: "Inconnu"}
 
 # Points surveillés par la barre des tâches : une dégradation crée une alerte.
-WATCHED = ("defender", "firewall", "uac", "hvci", "secureboot", "bitlocker", "smartscreen", "dns")
+WATCHED = ("defender", "firewall", "uac", "hvci", "secureboot", "bitlocker", "smartscreen", "dns", "remote", "hijack")
 
-ORDER = ("defender", "updates", "software", "firewall", "uac", "account", "hvci", "lsa", "secureboot", "bitlocker",
-         "smartscreen", "dns")
+ORDER = ("defender", "updates", "software", "firewall", "uac", "account", "remote", "lockout", "hvci", "lsa",
+         "secureboot", "bitlocker", "smartscreen", "dns", "hijack")
 
 
 @dataclass
@@ -114,6 +115,22 @@ $r.user_is_admin = [bool]((whoami /groups) -match 'S-1-5-32-544')
 $r.smartscreen = RegV 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' 'SmartScreenEnabled'
 $r.smartscreen_policy = RegV 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'EnableSmartScreen'
 
+# Accès à distance et ports ouverts à tout le réseau
+$r.rdp_deny = RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections'
+$r.ra_allow = RegV 'HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance' 'fAllowToGetHelp'
+$sv = Get-Service sshd -ErrorAction SilentlyContinue; if ($sv) { $r.sshd = [string]$sv.Status }
+$r.listen = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in '0.0.0.0', '::' } |
+  ForEach-Object { @{ port = [int]$_.LocalPort; name = [string](Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName } })
+$na = @(net accounts 2>$null) | Where-Object { $_ -match '^\s*(Lockout threshold|Seuil de verrouillage)' } | Select-Object -First 1
+if ($na) { $r.lockout = ($na -split ':', 2)[1].Trim() }
+
+# Détournement de connexion : fichier hosts, proxy
+$r.hosts = @(Get-Content "$env:SystemRoot\System32\drivers\etc\hosts" -ErrorAction SilentlyContinue |
+  Where-Object { $_ -match '^\s*[^#\s]' } | ForEach-Object { ($_ -split '#', 2)[0].Trim() })
+$is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+$r.proxy = @{ enable = RegV $is 'ProxyEnable'; server = [string](RegV $is 'ProxyServer'); pac = [string](RegV $is 'AutoConfigURL') }
+$r.winhttp = (@(netsh winhttp show proxy 2>$null) -join ' ').Trim()
+
 # Windows Update : dernière mise à jour installée (hors signatures Defender), redémarrage, pause
 try {
   $h = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
@@ -142,6 +159,9 @@ DEMO_RAW = {
                  {"name": "Public", "enabled": "True"}],
     "uac": {"lua": 1, "admin": 5, "user": 3, "secure": 1}, "user_is_admin": False, "smartscreen": "Warn",
     "wu_last": "2026-12-10T18:00:00Z", "reboot_pending": False, "dns_mode": "protective",
+    "rdp_deny": 1, "ra_allow": 0, "listen": [{"port": 135, "name": "svchost"}, {"port": 445, "name": "System"}],
+    "lockout": "10", "hosts": ["127.0.0.1 kubernetes.docker.internal"], "proxy": {"enable": 0, "server": "", "pac": ""},
+    "winhttp": "Paramètres actuels du proxy WinHTTP : Accès direct (aucun serveur proxy).",
     "software": {"count": 3, "names": ["Mozilla Firefox", "7-Zip", "Docker Desktop"]},
 }
 
@@ -266,6 +286,104 @@ def _software(raw: dict) -> Check:
     names = ", ".join(sw.get("names", [])[:3]) + ("…" if n > 3 else "")
     return Check("software", t, WARN, f"{n} logiciel{'s' if n > 1 else ''} à mettre à jour : {names}. Les failles "
                  "des logiciels non mis à jour sont la première porte d'entrée des attaques.", *act)
+
+
+# Ports d'accès à distance qui ne devraient jamais écouter sur un PC personnel
+REMOTE_PORTS = {21: "FTP", 22: "SSH", 23: "Telnet", 3389: "Bureau à distance", 5800: "VNC", 5900: "VNC", 5901: "VNC",
+                5938: "TeamViewer", 7070: "AnyDesk"}
+WINDOWS_LISTENERS = {"svchost", "lsass", "wininit", "services", "spoolsv", "system", "system idle process", ""}
+
+
+def _remote(raw: dict) -> Check:
+    t = "Accès à distance fermé"
+    if "rdp_deny" not in raw and "listen" not in raw:
+        return Check("remote", t, UNKNOWN, "État illisible.")
+    fix = ("remote", "Fermer (administrateur)")
+    rdp_on = _int(raw.get("rdp_deny"), 1) == 0
+    ra_on = _int(raw.get("ra_allow"), 0) == 1
+    ssh_on = str(raw.get("sshd", "")).lower() == "running"
+    listen = raw.get("listen") or []
+    risky = sorted({f"{REMOTE_PORTS[l['port']]} (port {l['port']}, {l.get('name') or '?'})"
+                    for l in listen if l.get("port") in REMOTE_PORTS and not (l["port"] == 3389 and not rdp_on)})
+    others = sorted({f"{l.get('name')} ({l['port']})" for l in listen
+                     if str(l.get("name", "")).lower() not in WINDOWS_LISTENERS and l.get("port") not in REMOTE_PORTS
+                     and not 49664 <= int(l.get("port", 0)) <= 49700})
+    if rdp_on:
+        return Check("remote", t, BAD, "Le Bureau à distance est ACTIVÉ : c'est la porte d'entrée n° 1 des attaques "
+                     "par mots de passe devinés. Inutile sur un PC personnel.", *fix)
+    if risky:
+        return Check("remote", t, BAD, "Accès à distance ouvert sur le réseau : " + ", ".join(risky) + ".", *fix)
+    if ra_on or ssh_on:
+        what = " et ".join(x for x, on in (("l'Assistance à distance (utilisée dans les arnaques au faux support)", ra_on),
+                                           ("le serveur SSH", ssh_on)) if on)
+        return Check("remote", t, WARN, f"Activé : {what}.", *fix)
+    note = f" Programmes joignables depuis le réseau local : {', '.join(others[:5])}." if others else ""
+    return Check("remote", t, OK, "Bureau à distance et Assistance à distance désactivés, aucun accès à distance "
+                 "ouvert." + note)
+
+
+def _lockout(raw: dict) -> Check:
+    t = "Verrouillage après mauvais mots de passe"
+    v = str(raw.get("lockout") or "").strip()
+    if not v:
+        return Check("lockout", t, UNKNOWN, "Réglage illisible.")
+    n = _int(v)
+    if not n:
+        return Check("lockout", t, WARN, "Aucun verrouillage : un programme peut essayer des milliers de mots de passe "
+                     "sur les comptes de ce PC (dont l'administrateur).", "lockout", "Activer (administrateur)")
+    return Check("lockout", t, OK, f"Un compte est bloqué temporairement après {n} mauvais mots de passe : deviner un "
+                 "mot de passe devient impossible." if n <= 10 else f"Verrouillage après {n} essais.")
+
+
+SENSITIVE = re.compile(r"(google|gmail|microsoft|windowsupdate|live\.com|office|outlook|apple|icloud|paypal|amazon|"
+                       r"facebook|github|abuse\.ch|bank|banque|belfius|ing\.be|bnpparibas|kbc|argenta|itsme|myminfin|"
+                       r"proximus|voo|orange|nextcloud|ovh|dns4eu|joindns4eu)", re.I)
+HOSTS_OK = re.compile(r"(^|\s)(localhost|localhost\.localdomain|broadcasthost|host\.docker\.internal|"
+                      r"gateway\.docker\.internal|kubernetes\.docker\.internal|[\w.-]+\.(local|localhost|internal|lan|test))(\s|$)",
+                      re.I)
+LOOPBACK = re.compile(r"^(127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$")
+
+
+def _hijack(raw: dict) -> Check:
+    t = "Connexion non détournée"
+    if "hosts" not in raw and "proxy" not in raw:
+        return Check("hijack", t, UNKNOWN, "État illisible.")
+    redirects, blocks = [], 0
+    for line in raw.get("hosts") or []:
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        ip, names = parts[0], parts[1:]
+        names = [n for n in names if not HOSTS_OK.search(" " + n + " ")]
+        if not names:
+            continue
+        if LOOPBACK.match(ip):
+            blocks += len(names)             # sites bloqués volontairement (anti-pub…)
+        else:
+            redirects += [(n, ip) for n in names]
+    bad = [f"{n} → {ip}" for n, ip in redirects if SENSITIVE.search(n)]
+    if bad:
+        return Check("hijack", t, BAD, "Le fichier hosts redirige des sites importants vers une autre adresse : "
+                     + ", ".join(bad[:4]) + ". Technique classique pour voler des identifiants.",
+                     "open:notepad.exe C:\\Windows\\System32\\drivers\\etc\\hosts", "Voir le fichier")
+    px = raw.get("proxy") or {}
+    proxy = ""
+    if _int(px.get("enable"), 0) == 1 and px.get("server"):
+        proxy = f"proxy {px['server']}"
+    elif px.get("pac"):
+        proxy = f"configuration automatique {px['pac']}"
+    wh = str(raw.get("winhttp") or "").lower()
+    if wh and "direct" not in wh:
+        proxy = (proxy + " ; " if proxy else "") + "proxy système (WinHTTP)"
+    if proxy:
+        return Check("hijack", t, WARN, f"Votre navigation passe par un intermédiaire : {proxy}. Normal en entreprise, "
+                     "suspect sur un PC personnel.", "open:ms-settings:network-proxy", "Ouvrir")
+    if redirects:
+        return Check("hijack", t, WARN, "Le fichier hosts redirige : " + ", ".join(f"{n} → {ip}" for n, ip in redirects[:4])
+                     + ". Vérifiez que vous l'avez fait vous-même.",
+                     "open:notepad.exe C:\\Windows\\System32\\drivers\\etc\\hosts", "Voir le fichier")
+    extra = f" ({blocks} site(s) bloqué(s) volontairement dans le fichier hosts)" if blocks else ""
+    return Check("hijack", t, OK, "Aucun proxy imposé, fichier hosts normal" + extra + ".")
 
 
 def _firewall(raw: dict) -> Check:
@@ -409,8 +527,9 @@ def _dns(raw: dict) -> Check:
 
 def evaluate(raw: dict, now: datetime | None = None) -> Report:
     now = now or datetime.now(timezone.utc)
-    checks = [_defender(raw), _updates(raw, now), _software(raw), _firewall(raw), _uac(raw), _account(raw), _hvci(raw), _lsa(raw),
-              _secureboot(raw), _bitlocker(raw), _smartscreen(raw), _dns(raw)]
+    checks = [_defender(raw), _updates(raw, now), _software(raw), _firewall(raw), _uac(raw), _account(raw), _remote(raw),
+              _lockout(raw), _hvci(raw), _lsa(raw), _secureboot(raw), _bitlocker(raw), _smartscreen(raw), _dns(raw),
+              _hijack(raw)]
     product = str(raw.get("product") or "")
     if _int(raw.get("build"), 0) >= 22000:   # Windows 11 garde « Windows 10 » dans ProductName (registre jamais mis à jour)
         product = product.replace("Windows 10", "Windows 11")
@@ -424,6 +543,18 @@ def collect() -> Report:
 
 # ================================================================ corrections
 FIREWALL_STEP = ("Activer le pare-feu", "Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True")
+REMOTE_STEPS = [
+    ("Désactiver le Bureau à distance", "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' "
+                                        "-Name fDenyTSConnections -Value 1 -Type DWord"),
+    ("Fermer le Bureau à distance dans le pare-feu",
+     "Disable-NetFirewallRule -Group '@FirewallAPI.dll,-28752' -ErrorAction SilentlyContinue"),
+    ("Désactiver l'Assistance à distance", "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Remote "
+                                           "Assistance' -Name fAllowToGetHelp -Value 0 -Type DWord"),
+    ("Arrêter le serveur SSH", "if (Get-Service sshd -ErrorAction SilentlyContinue) { Stop-Service sshd -Force; "
+                               "Set-Service sshd -StartupType Disabled }"),
+]
+LOCKOUT_STEPS = [("Verrouillage après 10 mauvais mots de passe",
+                  "net accounts /lockoutthreshold:10 /lockoutduration:15 /lockoutwindow:15 | Out-Null")]
 UAC_STEPS = [
     ("Activer le contrôle des comptes", "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion"
                                         "\\Policies\\System' -Name EnableLUA -Value 1 -Type DWord"),
@@ -440,6 +571,8 @@ def _open(target: str) -> None:
         return
     if target.startswith("control.exe"):
         subprocess.Popen(target.split(" "), creationflags=CREATE_NO_WINDOW)
+    elif target.startswith("notepad.exe"):
+        subprocess.Popen(target.split(" ", 1))
     else:
         os.startfile(target)  # type: ignore[attr-defined]
 
@@ -455,9 +588,9 @@ def fix(action: str) -> str:
         from . import defender
         r = defender.update_signatures()
         return r.detail or "Signatures mises à jour."
-    if action in ("firewall", "uac"):
+    if action in ("firewall", "uac", "remote", "lockout"):
         from . import defender_control as dc
-        steps = [FIREWALL_STEP] if action == "firewall" else UAC_STEPS
+        steps = {"firewall": [FIREWALL_STEP], "uac": UAC_STEPS, "remote": REMOTE_STEPS, "lockout": LOCKOUT_STEPS}[action]
         bad = [r for r in dc.run_elevated(steps) if not r.ok]
         if bad:
             raise RuntimeError(bad[0].message or "Échec de la commande administrateur")

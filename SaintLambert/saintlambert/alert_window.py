@@ -12,7 +12,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from . import APP_NAME, alerts, config, persistence, posture, privacy, quarantine
+from . import APP_NAME, alerts, clipguard, config, persistence, posture, privacy, quarantine, rmm_watch
 from . import widgets as W
 from .paths import IS_WINDOWS, launch
 from .widgets import AMBER, BG, BORDER, CARD, GREEN, MUTED, RED, TEXT, ScrollFrame, button, font, setup_root
@@ -73,7 +73,8 @@ class AlertCenter:
 
     def _card(self, a: dict):
         is_file = a.get("kind") == "file"
-        color = RED if (is_file and a["data"].get("verdict") == "malveillant") or a.get("kind") == "privacy" \
+        color = RED if (is_file and a["data"].get("verdict") == "malveillant") or a.get("kind") in ("privacy", "clipboard",
+                                                                                                "rmm", "defender") \
             or (a.get("kind") == "network" and (a["data"].get("reason") == "bad_ip" or not a["data"].get("signed"))) \
             or (a.get("kind") == "posture" and a["data"].get("check", {}).get("status") == posture.BAD) else AMBER
         card = tk.Frame(self.sf.inner, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -103,6 +104,33 @@ class AlertCenter:
                 bar2.pack(fill="x", pady=(6, 0), before=status)
                 button(bar2, "Fermer le programme", lambda: self._act(aid, status, self._stop_program, a)).pack(side="left")
                 button(bar2, "Détails", lambda: self._details(a)).pack(side="right")
+        elif a.get("kind") == "clipboard":
+            if a["data"].get("executed"):
+                button(bar, "Analyse rapide Defender", lambda: self._act(aid, status, self._quick_scan, a),
+                       "accent").pack(side="left")
+                button(bar, "Compris", lambda: self._act(aid, status, lambda _a: ("OK.", True), a)).pack(side="left", padx=6)
+            else:
+                button(bar, "Vider le presse-papiers", lambda: self._act(aid, status, self._clip_clear, a),
+                       "accent").pack(side="left")
+                button(bar, "C'est moi, ignorer", lambda: self._act(aid, status, lambda _a: ("Ignoré.", True), a)).pack(
+                    side="left", padx=6)
+        elif a.get("kind") == "rmm":
+            tool = a["data"].get("tool", "le programme")
+            button(bar, f"Fermer {tool}", lambda: self._act(aid, status, self._rmm_stop, a), "accent").pack(side="left")
+            button(bar, "C'est moi, autoriser", lambda: self._act(aid, status, self._rmm_allow, a)).pack(side="left", padx=6)
+        elif a.get("kind") == "defender":
+            k = a["data"].get("kind")
+            if k == "exclusion":
+                button(bar, "Retirer l'exclusion", lambda: self._act(aid, status, self._def_remove_exclusion, a),
+                       "accent").pack(side="left")
+            elif k == "detection":
+                button(bar, "Historique de protection", lambda: self._act(aid, status, self._def_open_history, a),
+                       "accent").pack(side="left")
+            else:
+                button(bar, "Ouvrir Sécurité Windows", lambda: self._act(aid, status, self._def_open_settings, a),
+                       "accent").pack(side="left")
+            button(bar, "C'est moi" if k in ("exclusion", "protection_off") else "Compris",
+                   lambda: self._act(aid, status, lambda _a: ("OK.", True), a)).pack(side="left", padx=6)
         elif a.get("kind") == "network":
             d = a["data"]
             if d.get("exe"):
@@ -137,7 +165,8 @@ class AlertCenter:
             else:
                 button(bar, "Désactiver", lambda: self._act(aid, status, self._disable, a), "accent").pack(side="left")
             button(bar, "Autoriser", lambda: self._act(aid, status, self._allow_entry, a)).pack(side="left", padx=6)
-        if not (a.get("kind") == "privacy" and a["data"].get("desktop")) and a.get("kind") not in ("posture", "network"):
+        if not (a.get("kind") == "privacy" and a["data"].get("desktop")) and a.get("kind") not in ("posture", "network",
+                                                                                                  "rmm"):
             button(bar, "Détails", lambda: self._details(a)).pack(side="right")
 
     # ---------------------------------------------------------------- actions (exécutées en arrière-plan)
@@ -175,6 +204,58 @@ class AlertCenter:
         except queue.Empty:
             pass
         self.root.after(100, self._poll)
+
+    @staticmethod
+    def _clip_clear(a: dict) -> tuple[str, bool]:
+        return ("Presse-papiers vidé : la commande ne peut plus être collée." if clipguard.clear()
+                else "Presse-papiers occupé : copiez n'importe quel autre texte pour l'écraser."), True
+
+    @staticmethod
+    def _quick_scan(a: dict) -> tuple[str, bool]:
+        from . import defender
+        r = defender.quick_scan()
+        return ("Analyse terminée : Defender a trouvé " + ", ".join(r.threats) if r.is_threat
+                else "Analyse terminée : rien trouvé." if r.status == "propre" else r.detail), not r.is_threat
+
+    @staticmethod
+    def _rmm_stop(a: dict) -> tuple[str, bool]:
+        return rmm_watch.stop(a["data"]["image"]), True
+
+    @staticmethod
+    def _rmm_allow(a: dict) -> tuple[str, bool]:
+        tool = a["data"]["tool"]
+
+        def add(cfg):
+            cfg["rmm_allowed"] = sorted(set(cfg.get("rmm_allowed", [])) | {tool})
+        config.update(add)
+        return f"{tool} est autorisé (Réglages → Saint-Lambert pour changer d'avis).", True
+
+    @staticmethod
+    def _def_remove_exclusion(a: dict) -> tuple[str, bool]:
+        from . import defender_control as dc
+        d = a["data"]
+        param = {"paths": "ExclusionPath", "extensions": "ExclusionExtension", "processes": "ExclusionProcess",
+                 "ipaddresses": "ExclusionIpAddress"}.get(str(d.get("type", "")).lower(), "ExclusionPath")
+        item = "'" + str(d.get("item", "")).replace("'", "''") + "'"
+        res = dc.run_elevated([(f"Retirer l'exclusion {d.get('item')}", f"Remove-MpPreference -{param} {item}")])
+        bad = [r for r in res if not r.ok]
+        if bad:
+            raise RuntimeError(bad[0].message or "Échec")
+        return "Exclusion retirée : Defender analyse à nouveau cet élément.", True
+
+    @staticmethod
+    def _def_open_history(a: dict) -> tuple[str, bool]:
+        import os
+        if IS_WINDOWS:
+            os.startfile("windowsdefender://threathistory")  # type: ignore[attr-defined]
+        return "Historique de protection ouvert.", True
+
+    @staticmethod
+    def _def_open_settings(a: dict) -> tuple[str, bool]:
+        import os
+        if IS_WINDOWS:
+            os.startfile("windowsdefender://threatsettings")  # type: ignore[attr-defined]
+        return "Réglages de Defender ouverts : vérifiez que tout est activé.", False
 
     @staticmethod
     def _net_block(a: dict) -> tuple[str, bool]:
@@ -293,6 +374,10 @@ class AlertCenter:
             lines = [f"Appareil : {'caméra' if d.get('device') == 'webcam' else 'micro'}", f"Programme : {d.get('name')}",
                      f"Emplacement : {d.get('app_id')}",
                      f"Allumé le : {time.strftime('%d/%m/%Y %H:%M:%S', time.localtime(d.get('start', 0)))}"]
+        elif a.get("kind") == "clipboard":
+            lines = [f"Raison : {d.get('reason')}", "Commande :", d.get("text", "")[:800]]
+        elif a.get("kind") == "defender":
+            lines = [f"Événement Defender n° {d.get('event')} le {d.get('time')}", a.get("message", "")]
         elif a.get("kind") == "network":
             lines = [f"Programme : {d.get('exe') or 'inconnu'}", f"Destination : {d.get('remote')}:{d.get('port')}",
                      f"Signature : {('valide — ' + d.get('publisher', '')) if d.get('signed') else 'aucune ou invalide'}"]

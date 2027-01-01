@@ -33,6 +33,12 @@ def add(kind: str, title: str, message: str, key: str, data: dict) -> bool:
         extra = {"verdict": data.get("verdict", ""), "path": data.get("path", "")}
     elif kind == "network":
         extra = {"reason": data.get("reason", ""), "exe": data.get("exe", ""), "signed": data.get("signed", False)}
+    elif kind == "clipboard":
+        extra = {"reason": data.get("reason", ""), "executed": bool(data.get("executed"))}
+    elif kind == "rmm":
+        extra = {"tool": data.get("tool", "")}
+    elif kind == "defender":
+        extra = {"defender_kind": data.get("kind", ""), "name": data.get("name", ""), "path": data.get("path", "")}
     elif kind == "posture":
         extra = {"check": data.get("check", {}).get("id", ""), "status": data.get("check", {}).get("status", "")}
     journal.record("alerte", title, alert_kind=kind, message=message[:300], **extra)

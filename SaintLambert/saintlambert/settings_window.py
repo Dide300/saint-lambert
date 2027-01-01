@@ -390,6 +390,29 @@ class SettingsApp:
         c.add_widget(rb, pady=(4, 14))
         self._pack_card(c)
 
+        # --- Anti-intrusion
+        c = Card(body, "Anti-intrusion",
+                 "Les intrusions de 2026 passent surtout par la victime elle-même : fausse vérification « Je ne suis "
+                 "pas un robot » qui fait coller une commande, faux conseiller qui fait installer AnyDesk, logiciel "
+                 "malveillant qui affaiblit Defender.")
+        self._cfg_toggle(c, "clipguard", "Garde ClickFix (presse-papiers)",
+                         "Prévient dès qu'une page copie une commande dangereuse, avant qu'elle soit collée dans "
+                         "Exécuter (Win+R) ou le Terminal. Le presse-papiers est lu sur le PC, rien n'est envoyé.")
+        self._cfg_toggle(c, "rmm_watch", "Prise en main à distance",
+                         "Alerte quand AnyDesk, TeamViewer, Assistance rapide, RustDesk… démarre.")
+        self._cfg_toggle(c, "defender_watch", "Attaques contre Defender",
+                         "Alerte si une exclusion est ajoutée, si une protection est coupée, et à chaque détection.")
+        row = tk.Frame(c, bg=CARD)
+        tk.Label(row, text="Outils autorisés", font=font(9, True), bg=CARD, fg=TEXT).pack(side="left")
+        self.rmm_lb = tk.Listbox(row, height=2, font=font(9), relief="flat", highlightthickness=1,
+                                 highlightbackground=BORDER, activestyle="none")
+        self.rmm_lb.pack(side="left", fill="x", expand=True, padx=8)
+        button(row, "Retirer", self._rmm_remove).pack(side="left")
+        for t in self.cfg.get("rmm_allowed", []):
+            self.rmm_lb.insert("end", t)
+        c.add_widget(row, pady=(4, 14))
+        self._pack_card(c)
+
         # --- Clés USB
         c = Card(body, "Clés USB et disques externes",
                  "Dès qu'une clé USB, une carte SD ou un disque externe est branché, Saint-Lambert le vérifie. "
@@ -507,6 +530,18 @@ class SettingsApp:
     def _save_key(self):
         self._save_cfg("malwarebazaar_auth_key", self.key_var.get().strip(), "clé MalwareBazaar")
         self.key_status.configure(text="Clé enregistrée.", fg=GREEN)
+
+    def _rmm_remove(self):
+        sel = [self.rmm_lb.get(i) for i in self.rmm_lb.curselection()]
+        if not sel:
+            return
+
+        def change(cfg):
+            cfg["rmm_allowed"] = [t for t in cfg.get("rmm_allowed", []) if t not in sel]
+        self.cfg = config.update(change)
+        for i in reversed(self.rmm_lb.curselection()):
+            self.rmm_lb.delete(i)
+        self.set_status("Cet outil sera de nouveau signalé.", GREEN)
 
     def _report_now(self):
         self.report_msg.configure(text="Préparation…", fg=MUTED)
@@ -1886,7 +1921,9 @@ class SettingsApp:
                  "9. Fait le bilan de sécurité de Windows et alerte si un réglage se dégrade.\n"
                  "10. Vérifie chaque clé USB branchée et signale les logiciels à mettre à jour.\n"
                  "11. Surveille les programmes qui se connectent à Internet et vérifie les liens (URLhaus).\n"
-                 "12. Résume chaque semaine ce qui s'est passé dans un rapport.\n\n"
+                 "12. Résume chaque semaine ce qui s'est passé dans un rapport.\n"
+                 "13. Déjoue les intrusions : fausses vérifications (ClickFix), prise en main à distance, attaques "
+                 "contre Defender.\n\n"
                  "Pas de VPN, pas d'« optimiseur », pas de publicité.")
         c.add_widget(tk.Frame(c, bg=CARD, height=4))
         self._pack_card(c)

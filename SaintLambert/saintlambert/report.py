@@ -22,7 +22,7 @@ REPORTS_DIR = APP_DIR / "rapports-hebdo"
 STATE_FILE = APP_DIR / "rapport_state.json"
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 ALERT_KINDS = {"file": "Fichier", "startup": "Démarrage", "privacy": "Caméra / micro", "posture": "Bilan",
-               "network": "Réseau"}
+               "network": "Réseau", "clipboard": "ClickFix", "rmm": "Prise en main à distance", "defender": "Defender"}
 
 
 # ================================================================ planification
@@ -87,6 +87,7 @@ def collect(since: float, until: float) -> dict:
     data["usb"] = [e for e in events if e.get("kind") == "usb"]
     data["updates"] = [e for e in events if e.get("kind") == "logiciel"]
     data["blocks"] = [e for e in events if e.get("kind") == "blocage"]
+    data["defender_blocked"] = [e for e in events if e.get("kind") == "defender_bloque"]
     bilans = [e for e in events if e.get("kind") == "bilan" and e.get("total")]
     data["bilan_history"] = {"min": min((e["ok"], e["total"]) for e in bilans) if bilans else None,
                              "count": len(bilans)}
@@ -175,7 +176,9 @@ def advice(d: dict) -> list[str]:
 
 def headline(d: dict) -> tuple[str, str]:
     """(texte, couleur) du bandeau."""
-    bad_alerts = sum(1 for a in d["alerts"] if a.get("verdict") == "malveillant" or a.get("reason") == "bad_ip")
+    bad_alerts = sum(1 for a in d["alerts"] if a.get("verdict") == "malveillant" or a.get("reason") == "bad_ip"
+                     or a.get("executed") or a.get("defender_kind") in ("exclusion", "protection_off", "detection",
+                                                                          "tamper_blocked"))
     if bad_alerts or d["analyses"]["malveillant"]:
         return "Semaine agitée : des menaces ont été détectées", "#cf222e"
     if d["alerts"] or d["advice"]:
@@ -255,6 +258,9 @@ def render_html(d: dict) -> str:
     # Alertes
     by_kind = Counter(ALERT_KINDS.get(a.get("alert_kind"), a.get("alert_kind", "")) for a in d["alerts"])
     summary = ", ".join(f"{k} : {v}" for k, v in by_kind.most_common())
+    nb = len(d.get("defender_blocked") or [])
+    if nb:
+        summary = (summary + " · " if summary else "") + f"Defender a bloqué {nb} action(s) suspecte(s)"
     rows = [[_e(_fmt_ts(a["t"])), _e(ALERT_KINDS.get(a.get("alert_kind"), "")), _e(a.get("title", "")),
              _e(a.get("message", "").split("\n")[0][:160])] for a in d["alerts"][-40:]]
     parts.append(f"<section><h2>Alertes ({len(d['alerts'])})</h2>" + (f"<p class='empty'>{_e(summary)}</p>" if summary else "")

@@ -6,6 +6,7 @@ mises à jour (application chaque jour, règles YARA chaque semaine).
 """
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from pathlib import Path
@@ -14,7 +15,7 @@ import pystray
 from PIL import Image
 
 from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, software, updater
-from . import journal, network_watch, report, threat_intel, usb_watch
+from . import clipguard, defender_watch, journal, network_watch, report, rmm_watch, threat_intel, usb_watch
 from .analyzer import Analyzer, Finding, Report
 from .icon_art import draw_shield
 from .paths import FROZEN, IS_WINDOWS, launch
@@ -213,6 +214,84 @@ class TrayApp:
                 self._refresh()
             except Exception as e:
                 self.analyzer.log.exception("Surveillance caméra/micro : %s", e)
+
+    # ---------------------------------------------------------------- anti-intrusion
+    def _clip_loop(self):
+        """Garde ClickFix : presse-papiers chaque seconde, historique d'Exécuter toutes les 5 s."""
+        clip, run = clipguard.Watcher(), clipguard.RunWatcher()
+        tick = 0
+        while not self._stop.wait(1):
+            if not self.cfg.get("clipguard", True):
+                continue
+            tick += 1
+            try:
+                hit = clip.poll()
+                if hit:
+                    v, text = hit
+                    self.analyzer.log.warning("ClickFix : commande dangereuse copiée (%s) : %s", v.reason, text[:200])
+                    if alerts.add("clipboard", "Commande dangereuse copiée : ne la collez nulle part !",
+                                  f"{v.reason}.\nSi une page vous demande de la coller dans Exécuter (Win+R) ou le "
+                                  "Terminal pour « prouver que vous n'êtes pas un robot » ou « réparer une erreur », "
+                                  "c'est une arnaque.", "clip|" + hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:16],
+                                  {"text": text[:2000], "reason": v.reason}):
+                        self._notify("ATTENTION", "Une page web a copié une commande dangereuse. Ne la collez nulle part !")
+                        self._open_alerts()
+                if tick % 5 == 0:
+                    for v, cmd in run.poll():
+                        self.analyzer.log.warning("ClickFix : commande dangereuse lancée via Exécuter : %s", cmd[:200])
+                        if alerts.add("clipboard", "Commande dangereuse lancée depuis Exécuter (Win+R)",
+                                      f"{v.reason}.\nSi vous ne l'avez pas tapée vous-même, lancez une analyse "
+                                      "complète et changez vos mots de passe depuis un autre appareil.",
+                                      "run|" + cmd[:200], {"text": cmd[:2000], "reason": v.reason, "executed": True}):
+                            self._notify("ALERTE", "Une commande dangereuse a été lancée depuis Exécuter.")
+                            self._open_alerts()
+            except Exception as e:
+                self.analyzer.log.warning("Garde ClickFix : %s", e)
+
+    def _rmm_loop(self):
+        watcher = rmm_watch.Watcher()
+        while not self._stop.wait(5):
+            if not self.cfg.get("rmm_watch", True):
+                continue
+            try:
+                for s in watcher.poll(network_watch.process_names(), self.cfg.get("rmm_allowed", [])):
+                    self.analyzer.log.warning("Prise en main à distance : %s (%s, processus %s)", s.tool, s.image, s.pid)
+                    if alerts.add("rmm", f"{s.tool} vient de démarrer",
+                                  "Logiciel de prise en main à distance : quelqu'un peut voir et contrôler ce PC.\n"
+                                  "Si un « conseiller » ou un « technicien » vous a demandé de l'installer au téléphone, "
+                                  "c'est une arnaque : fermez-le et raccrochez.",
+                                  f"rmm|{s.tool}|{int(time.time() // 600)}", {"tool": s.tool, "image": s.image, "pid": s.pid}):
+                        self._notify("Prise en main à distance", f"{s.tool} vient de démarrer.")
+                        self._open_alerts()
+            except Exception as e:
+                self.analyzer.log.warning("Surveillance prise en main à distance : %s", e)
+
+    def _defender_watch_loop(self):
+        if self._stop.wait(45):
+            return
+        warned = False
+        while not self._stop.is_set():
+            if self.cfg.get("defender_watch", True):
+                try:
+                    for ev, f in defender_watch.poll():
+                        self.analyzer.log.warning("Defender (%s) : %s — %s", ev.id, f.title, f.detail)
+                        if f.kind == "blocked":
+                            journal.record("defender_bloque", f.title, detail=f.detail, event=ev.id)
+                            self._notify("Defender", f"{f.title}\n{f.detail}"[:250])
+                            continue
+                        key = f"def|{f.kind}|{f.data.get('name', '')}|{f.data.get('path', '') or f.detail}"
+                        if alerts.add("defender", f.title, f.detail, key, {"kind": f.kind, "event": ev.id,
+                                                                            "time": ev.time, **f.data}):
+                            self._notify("Defender", f.title)
+                            self._open_alerts()
+                except PermissionError as e:
+                    if not warned:
+                        self.analyzer.log.warning("Journal de Defender illisible : %s", e)
+                        warned = True
+                except Exception as e:
+                    self.analyzer.log.warning("Surveillance de Defender : %s", e)
+            if self._stop.wait(60):
+                return
 
     # ---------------------------------------------------------------- rapport hebdomadaire
     def _report_loop(self):
@@ -482,7 +561,7 @@ class TrayApp:
         self._refresh()
         for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop,
                        self._posture_loop, self._usb_loop, self._software_loop, self._network_loop,
-                       self._report_loop):
+                       self._report_loop, self._clip_loop, self._rmm_loop, self._defender_watch_loop):
             threading.Thread(target=target, daemon=True).start()
         self.analyzer.log.info("%s démarré", APP_NAME)
         if self.n_alerts:

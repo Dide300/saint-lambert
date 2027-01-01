@@ -152,6 +152,30 @@ def cmd_report(a, cfg):
     return 0
 
 
+def cmd_intrusion(a, cfg):
+    """Vérifie que les trois gardes anti-intrusion peuvent lire ce dont elles ont besoin."""
+    from . import clipguard, defender_watch, network_watch, rmm_watch
+    text = clipguard.read_text()
+    v = clipguard.check(text)
+    print(f"Presse-papiers : {len(text)} caractère(s) lus — " + (f"DANGEREUX ({v.reason})" if v.dangerous else "rien à signaler"))
+    run = clipguard.runmru()
+    print(f"Historique d'Exécuter : {len(run)} commande(s), "
+          f"{sum(1 for c in run.values() if clipguard.check(c).dangerous)} dangereuse(s)")
+    found = rmm_watch.detect(network_watch.process_names())
+    print("Prise en main à distance : " + (", ".join(sorted({s.tool for s in found})) or "aucun outil en cours"))
+    try:
+        evs = defender_watch.read_events(0, since_hours=24 * 7)
+        print(f"Journal de Defender : lisible, {len(evs)} événement(s) utiles sur 7 jours")
+        for e in evs[-10:]:
+            f = defender_watch.interpret(e)
+            if f:
+                print(f"  {e.time}  [{e.id}] {f.title} — {f.detail[:100]}")
+    except PermissionError as e:
+        print(f"Journal de Defender : ILLISIBLE ({e})")
+        return 1
+    return 0
+
+
 def setup_user(argv) -> int:
     """Réglages propres à l'utilisateur (appelé par l'installateur, sans droits élevés)."""
     from . import autostart
@@ -224,6 +248,9 @@ def main(argv=None) -> int:
     rp.add_argument("--days", type=int, default=7)
     rp.add_argument("--no-open", action="store_true", help="ne pas l'ouvrir dans le navigateur")
     rp.set_defaults(fn=cmd_report, pause=False)
+
+    it = sub.add_parser("intrusion", help="vérifier les gardes anti-intrusion")
+    it.set_defaults(fn=cmd_intrusion, pause=False)
 
     a = ap.parse_args(argv)
     code = a.fn(a, config.load())
