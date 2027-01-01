@@ -877,3 +877,166 @@ def test_settings_pages_assembled():
         assert callable(getattr(SettingsApp, f"_page_{key}", None)), key
     names = [k for base in SettingsApp.__mro__[1:-1] for k in vars(base) if not k.startswith("__")]
     assert len(names) == len(set(names)), "une méthode est définie dans deux pages"
+
+
+# ================================================================ sauvegarde 2.0
+def _backup_setup(tmp_path):
+    import os
+    src = tmp_path / "Documents"
+    (src / "projet" / "node_modules").mkdir(parents=True)
+    (src / "projet" / "main.py").write_text("print('bonjour')\n" * 50, encoding="utf-8")
+    (src / "projet" / "node_modules" / "lourd.js").write_text("x" * 1000)
+    (src / "photo.jpg").write_bytes(os.urandom(300_000))
+    (src / "grand.bin").write_bytes(os.urandom(9 * 1024 * 1024 + 123))    # 3 blocs de 4 Mo
+    (src / "vide.txt").write_bytes(b"")
+    (src / "copie.py").write_text("print('bonjour')\n" * 50, encoding="utf-8")   # même contenu que main.py
+    disk = tmp_path / "disque"
+    disk.mkdir()
+    return src, disk
+
+
+def test_backup_roundtrip_dedup_and_privacy(tmp_path):
+    import os
+    from datetime import datetime
+    from saintlambert import backup as b
+    src, disk = _backup_setup(tmp_path)
+    repo = b.init_repo(disk, "phrase de passe solide")
+    r1 = b.run_backup(repo, [str(src)], now=datetime(2027, 1, 1, 21, 0))
+    assert r1.files == 5 and not r1.errors                    # node_modules exclu
+    assert r1.new_files == 4                                  # copie.py = main.py : stocké une seule fois
+    # Rien de lisible sur le disque : ni noms de fichiers, ni contenu
+    blob = b"".join(p.read_bytes() for p in disk.rglob("*") if p.is_file())
+    assert b"main.py" not in blob and b"bonjour" not in blob and b"Documents" not in blob
+    # 2e sauvegarde sans changement : rien de nouveau ; 1 fichier modifié : 1 objet
+    r2 = b.run_backup(repo, [str(src)], now=datetime(2027, 1, 2, 21, 0))
+    assert r2.new_files == 0 and r2.new_bytes == 0
+    (src / "projet" / "main.py").write_text("print('modifié')\n", encoding="utf-8")
+    os.utime(src / "projet" / "main.py", (2_000_000_000, 2_000_000_000))
+    r3 = b.run_backup(repo, [str(src)], now=datetime(2027, 1, 3, 21, 0))
+    assert r3.new_files == 1
+    # Réouverture avec le mot de passe (autre PC), mauvais mot de passe refusé
+    import pytest
+    with pytest.raises(b.WrongPassword):
+        b.open_repo(disk, "mauvais mot de passe")
+    repo2 = b.open_repo(disk, "phrase de passe solide")
+    snaps = b.list_snapshots(repo2, with_details=True)
+    assert [s.name for s in snaps] == ["2027-01-01_21-00-00", "2027-01-02_21-00-00", "2027-01-03_21-00-00"]
+    # Restauration de l'ancienne version : contenu et date identiques
+    out = tmp_path / "restauré"
+    n, errs = b.restore(repo2, snaps[0].name, out)
+    assert n == 5 and not errs
+    assert (out / "Documents" / "projet" / "main.py").read_text(encoding="utf-8").startswith("print('bonjour')")
+    assert (out / "Documents" / "grand.bin").read_bytes() == (src / "grand.bin").read_bytes()
+    assert (out / "Documents" / "vide.txt").read_bytes() == b""
+    # Restauration partielle (un dossier), sans écraser : « (restauré) »
+    n, _ = b.restore(repo2, snaps[-1].name, out, ["Documents/projet"])
+    assert n == 1 and (out / "Documents" / "projet" / "main (restauré).py").read_text(encoding="utf-8") == "print('modifié')\n"
+    # Vérification complète
+    checked, bad = b.verify(repo2)
+    assert checked == 5 and bad == []          # main.py modifié : plus identique à copie.py
+
+
+def test_backup_detects_tampering(tmp_path):
+    from saintlambert import backup as b
+    src, disk = _backup_setup(tmp_path)
+    repo = b.init_repo(disk, "phrase de passe solide")
+    b.run_backup(repo, [str(src)])
+    obj = max((p for p in (repo.root / "objets").rglob("*.slb")), key=lambda p: p.stat().st_size)
+    data = bytearray(obj.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    obj.write_bytes(bytes(data))
+    _, bad = b.verify(repo)
+    assert len(bad) == 1 and "abîmé" in bad[0][1]
+    # Fichier tronqué (dernier bloc supprimé) : détecté aussi
+    obj.write_bytes(bytes(data[: len(data) // 3]))
+    _, bad = b.verify(repo)
+    assert len(bad) == 1
+
+
+def test_backup_retention_plan():
+    from datetime import datetime, timedelta
+    from saintlambert import backup as b
+    now = datetime(2027, 6, 30, 12)
+    dates = [now - timedelta(hours=6 * i) for i in range(4 * 400)]        # 4 par jour pendant 400 jours
+    keep = b.plan_retention(dates, now)
+    assert max(dates) in keep
+    assert len({d.date() for d in keep if d > now - timedelta(days=14)}) == 14
+    assert len(keep) <= 14 + 8 + 12 + 1 and len(keep) >= 30
+    assert all(d > now - timedelta(days=400) for d in keep)
+
+
+def test_backup_prune_removes_unused_objects(tmp_path):
+    from datetime import datetime
+    from saintlambert import backup as b
+    src, disk = _backup_setup(tmp_path)
+    repo = b.init_repo(disk, "phrase de passe solide")
+    b.run_backup(repo, [str(src)], now=datetime(2026, 1, 1, 10), prune_after=False)
+    (src / "grand.bin").unlink()
+    b.run_backup(repo, [str(src)], now=datetime(2027, 1, 1, 10), prune_after=False)
+    before = len(list((repo.root / "objets").rglob("*.slb")))
+    snaps_removed, objs_removed = b.prune(repo, {"daily": 1, "weekly": 1, "monthly": 1}, datetime(2027, 1, 1, 11))
+    assert snaps_removed == 1 and objs_removed == 1
+    assert len(list((repo.root / "objets").rglob("*.slb"))) == before - 1
+    assert b.verify(repo)[1] == []
+
+
+def test_backup_password_rules_and_local_key(tmp_path):
+    import pytest
+    from saintlambert import backup as b
+    assert b.check_password("court")
+    assert b.check_password("aaaaaaaaaaaa")
+    assert b.check_password("ma phrase de passe") == ""
+    with pytest.raises(b.BackupError):
+        b.init_repo(tmp_path, "court")
+    repo = b.init_repo(tmp_path, "ma phrase de passe")
+    with pytest.raises(b.WrongPassword):
+        b.open_repo(tmp_path)                                 # pas de clé sur ce PC : mot de passe demandé
+    b.save_local_key(repo.id, repo.master)
+    assert b.open_repo(tmp_path).master == repo.master        # sauvegarde automatique sans mot de passe
+    b.change_password(repo, "nouvelle phrase secrète")
+    assert b.open_repo(tmp_path, "nouvelle phrase secrète").master == repo.master
+    with pytest.raises(b.WrongPassword):
+        b.open_repo(tmp_path, "ma phrase de passe")
+    assert b.repo_info(tmp_path)["id"] == repo.id
+    assert b.source_labels([r"C:\\A\\Images", r"D:\\Images", "E:\\"]) == \
+        {r"C:\\A\\Images": "Images", r"D:\\Images": "Images (2)", "E:\\": "E"}
+
+
+def test_backup_job_state_and_report(tmp_path):
+    import time as _t
+    from saintlambert import backup as b, config, journal, report
+    src, disk = _backup_setup(tmp_path)
+    journal.EVENTS_FILE.unlink(missing_ok=True)
+    b.STATE_FILE.unlink(missing_ok=True)
+    cfg = dict(config.DEFAULTS)
+    import pytest
+    with pytest.raises(b.BackupError):
+        b.run_job(cfg, str(disk))                          # aucun disque choisi
+    repo = b.init_repo(disk, "phrase de passe solide")
+    b.save_local_key(repo.id, repo.master)
+    cfg.update(backup_repo_id=repo.id, backup_sources=[str(src)])
+    res, drive = b.run_job(cfg, str(disk))
+    assert res.files == 5 and drive == str(disk)
+    assert b.days_since_last() < 0.01 and b.load_state()["files"] == 5
+    assert "5 fichiers" in b.summary(res) and "nouveaux" in b.summary(res)
+    with b.BusyLock():                                     # une seule sauvegarde à la fois
+        assert b.is_busy()
+        with pytest.raises(b.BackupError):
+            b.run_job(cfg, str(disk))
+    assert not b.is_busy()
+    config.update(lambda c: c.__setitem__("backup_repo_id", repo.id))
+    d = report.collect(_t.time() - 86400, _t.time() + 1)
+    assert d["backup"]["configured"] and len(d["backup"]["runs"]) == 1
+    assert not any("Sauvegarde" in t for t in d["advice"])
+    assert "<h2>Sauvegarde</h2>" in report.render_html(d)
+    config.update(lambda c: c.__setitem__("backup_repo_id", ""))
+    d = report.collect(_t.time() - 86400, _t.time() + 1)
+    assert any("Aucune sauvegarde" in t for t in d["advice"])
+
+
+def test_backup_default_sources_and_lock_pid():
+    import os
+    from saintlambert import backup as b
+    for p in b.default_sources():                     # Documents, Images, Bureau à leur vrai emplacement (Windows)
+        assert os.path.isdir(p)
+    assert b._pid_alive(os.getpid()) and not b._pid_alive(0)

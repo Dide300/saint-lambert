@@ -14,7 +14,7 @@ from pathlib import Path
 import pystray
 from PIL import Image
 
-from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, software, updater
+from . import APP_NAME, alerts, backup, config, defender, persistence, posture, privacy, quarantine, software, updater
 from . import clipguard, defender_watch, journal, network_watch, report, rmm_watch, threat_intel, usb_watch
 from .analyzer import Analyzer, Finding, Report
 from .icon_art import draw_shield
@@ -78,6 +78,8 @@ class TrayApp:
             M("Analyse rapide Defender", lambda: self._bg(self._quick_scan)),
             M("Vérifier un lien…", lambda: launch("settings", "--page", "network")),
             M("Rapport de la semaine", lambda: self._bg(self._make_report)),
+            M("Sauvegarder maintenant", lambda: self._bg(lambda: self._backup(manual=True)),
+              visible=lambda _: bool(self.cfg.get("backup_repo_id"))),
             pystray.Menu.SEPARATOR,
             M("Surveiller les téléchargements", self._toggle_watch, checked=lambda _: self.watcher.running),
             M("Mettre à jour les signatures", lambda: self._bg(self._update_signatures)),
@@ -381,9 +383,79 @@ class TrayApp:
             except Exception as e:
                 self.analyzer.log.warning("Détection des clés USB : %s", e)
                 continue
-            if self.cfg.get("usb_watch", True):
-                for letter in new:
+            for letter in new:
+                if self._is_backup_disk(letter):
+                    # Le disque de sauvegarde n'est pas analysé comme une clé : il ne contient que des fichiers
+                    # chiffrés, et une analyse Defender complète le ralentirait pour rien.
+                    if self.cfg.get("backup_auto", True):
+                        self._bg(lambda l=letter: self._backup(drive=f"{l}:"))
+                    continue
+                if self.cfg.get("usb_watch", True):
                     self._bg(lambda l=letter: self._scan_usb(l))
+
+    # ---------------------------------------------------------------- sauvegarde
+    def _is_backup_disk(self, letter: str) -> bool:
+        rid = self.cfg.get("backup_repo_id")
+        if not rid:
+            return False
+        info = backup.repo_info(f"{letter}:\\")
+        return bool(info and info.get("id") == rid)
+
+    def _backup(self, drive: str | None = None, manual: bool = False):
+        if backup.is_busy():
+            if manual:
+                self._notify("Sauvegarde", "Une sauvegarde est déjà en cours.")
+            return
+        days = backup.days_since_last()
+        interval = float(self.cfg.get("backup_interval_h", 20)) / 24
+        if not manual and days is not None and days < interval:
+            self.analyzer.log.info("Disque de sauvegarde branché : dernière sauvegarde récente, rien à faire")
+            return
+        drive = drive or backup.find_repo_drive(self.cfg.get("backup_repo_id", ""))
+        if not drive:
+            self._notify("Sauvegarde", "Branchez le disque de sauvegarde : la sauvegarde démarrera toute seule.")
+            return
+        self._notify("Sauvegarde", f"Sauvegarde en cours sur {drive}… Ne débranchez pas le disque.")
+        self.analyzer.log.info("Sauvegarde sur %s", drive)
+        try:
+            res, drive = backup.run_job(config.load(), drive)
+        except backup.WrongPassword:
+            self._notify("Sauvegarde", "La clé de la sauvegarde n'est plus sur ce PC : ouvrez Réglages > Sauvegarde "
+                                       "et choisissez à nouveau le disque (mot de passe demandé).")
+            return
+        except backup.BackupError as e:
+            self.analyzer.log.warning("Sauvegarde : %s", e)
+            self._notify("Sauvegarde", str(e))
+            return
+        self.analyzer.log.info("Sauvegarde terminée : %s", backup.summary(res))
+        for path, why in res.errors[:20]:
+            self.analyzer.log.info("  non sauvegardé : %s (%s)", path, why)
+        self._notify("Sauvegarde terminée", f"{backup.summary(res)}\nVous pouvez débrancher le disque ({drive}).")
+
+    def _backup_loop(self):
+        """Disque déjà branché au démarrage, et rappel quand la dernière sauvegarde est trop ancienne."""
+        if self._stop.wait(300):
+            return
+        while not self._stop.is_set():
+            try:
+                if self.cfg.get("backup_repo_id"):
+                    days = backup.days_since_last()
+                    interval = float(self.cfg.get("backup_interval_h", 20)) / 24
+                    if self.cfg.get("backup_auto", True) and (days is None or days >= interval) \
+                            and backup.find_repo_drive(self.cfg["backup_repo_id"]):
+                        self._bg(self._backup)
+                    remind = int(self.cfg.get("backup_reminder_days", 7) or 0)
+                    st = backup.load_state()
+                    if remind and (days is None or days >= remind) and time.time() - st.get("reminded", 0) > 86400:
+                        st["reminded"] = time.time()
+                        from .config import write_json
+                        write_json(backup.STATE_FILE, st)
+                        self._notify("Sauvegarde", ("Aucune sauvegarde pour l'instant" if days is None else
+                                                    f"Dernière sauvegarde il y a {int(days)} jours") +
+                                     " : branchez le disque de sauvegarde.")
+            except Exception as e:
+                self.analyzer.log.warning("Sauvegarde automatique : %s", e)
+            self._stop.wait(1800)
 
     def _scan_usb(self, letter: str):
         label = usb_watch.volume_label(letter)
@@ -576,7 +648,8 @@ class TrayApp:
         self._refresh()
         for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop,
                        self._posture_loop, self._usb_loop, self._software_loop, self._network_loop,
-                       self._report_loop, self._clip_loop, self._rmm_loop, self._defender_watch_loop):
+                       self._report_loop, self._clip_loop, self._rmm_loop, self._defender_watch_loop,
+                       self._backup_loop):
             threading.Thread(target=target, daemon=True).start()
         self.analyzer.log.info("%s démarré", APP_NAME)
         if self.n_alerts:

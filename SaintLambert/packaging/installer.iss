@@ -2,7 +2,7 @@
 ; Compilé par build.ps1 (ISCC.exe /DAppVersion=x.y.z installer.iss)
 
 #ifndef AppVersion
-  #define AppVersion "1.9.4"
+  #define AppVersion "2.0.0"
 #endif
 
 [Setup]
@@ -60,6 +60,11 @@ Name: "{autoprograms}\Saint-Lambert — Réglages"; Filename: "{app}\SaintLamber
 Filename: "powershell.exe"; \
   Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\Defender\Defender-Epure.ps1"" -RansomwareMode Keep"; \
   Flags: runhidden waituntilterminated; Tasks: defender; Check: not WizardSilent; StatusMsg: "Réglage de Microsoft Defender…"
+; Anti-rançongiciel de Defender : Saint-Lambert doit pouvoir écrire dans Documents / Bureau / Images
+; (restauration de sauvegarde, quarantaine). Sans effet si Defender n'est pas l'antivirus actif.
+Filename: "powershell.exe"; \
+  Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Add-MpPreference -ControlledFolderAccessAllowedApplications '{app}\SaintLambert.exe','{app}\saintlambert-cli.exe' -ErrorAction SilentlyContinue"""; \
+  Flags: runhidden waituntilterminated; StatusMsg: "Autorisation auprès de l'anti-rançongiciel…"
 ; Réglages propres à l'utilisateur (clé Run, Envoyer vers) : exécutés SANS droits élevés
 Filename: "{app}\SaintLambert.exe"; Parameters: "setup-user {code:UserSetupArgs}"; \
   Flags: runasoriginaluser waituntilterminated; Check: not WizardSilent; StatusMsg: "Intégration à Windows…"
@@ -73,6 +78,8 @@ Filename: "{app}\SaintLambert.exe"; Parameters: "settings"; Description: "Ouvrir
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM SaintLambert.exe"; Flags: runhidden; RunOnceId: "StopSaintLambert"
 Filename: "{app}\SaintLambert.exe"; Parameters: "setup-user --remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveUserSetup"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Remove-MpPreference -ControlledFolderAccessAllowedApplications '{app}\SaintLambert.exe','{app}\saintlambert-cli.exe' -ErrorAction SilentlyContinue"""; \
+  Flags: runhidden waituntilterminated; RunOnceId: "RemoveCfaAllow"
 
 [Code]
 { Ferme Saint-Lambert (icône, réglages, alertes) avant de remplacer ses fichiers }

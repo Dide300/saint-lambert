@@ -68,7 +68,15 @@ DEFAULTS: dict = {
     "rmm_watch": True,                 # alerte quand un outil de prise en main à distance démarre
     "rmm_allowed": [],                 # outils autorisés (nom lisible, ex. « TeamViewer »)
     "defender_watch": True,            # exclusions ajoutées, protections coupées, détections de Defender
-    "drivers_ack": {},                 # versions confirmées « dernière version » (BIOS, pilotes graphiques)
+    "drivers_ack": {},
+    "backup_repo_id": "",              # identifiant du dépôt de sauvegarde (sur le disque externe)
+    "backup_sources": [],              # vide = Documents, Images, Bureau
+    "backup_excludes": ["node_modules", "__pycache__", ".venv", "venv", ".tox", ".cache", ".pytest_cache",
+                        "Thumbs.db", "desktop.ini", "~$*", "*.tmp", "*.part", "*.crdownload"],
+    "backup_auto": True,               # sauvegarde au branchement du disque
+    "backup_interval_h": 20,           # … si la dernière a plus de 20 heures
+    "backup_reminder_days": 7,         # rappel si aucune sauvegarde depuis 7 jours (0 = jamais)
+    "backup_keep": {"daily": 14, "weekly": 8, "monthly": 12},                 # versions confirmées « dernière version » (BIOS, pilotes graphiques)
     # --- 1.8 : rapport hebdomadaire
     "weekly_report": True,             # un rapport chaque semaine
     "report_weekday": 0,               # 0 = lundi … 6 = dimanche

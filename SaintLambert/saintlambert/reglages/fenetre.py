@@ -15,6 +15,7 @@ from ..widgets import (ACCENT, AMBER, BG, CARD, GREEN, MUTED, RED, SIDEBAR, SIDE
                        YELLOW, Card, ScrollFrame, Segmented, ToggleSwitch, button, font, setup_root)
 from .commun import WINDOW_TITLE, PAGES
 from .pages.bilan import BilanPage
+from .pages.sauvegarde import SauvegardePage
 from .pages.saint_lambert import SaintLambertPage
 from .pages.defender import DefenderPage
 from .pages.asr import AsrPage
@@ -29,8 +30,8 @@ from .pages.historique import HistoriquePage
 from .pages.a_propos import AProposPage
 
 
-class SettingsApp(BilanPage, SaintLambertPage, DefenderPage, AsrPage, ExclusionsPage, DemarragePage, CameraMicroPage,
-                  NavigationPage, ReseauPage, LogicielsPage, QuarantainePage, HistoriquePage, AProposPage):
+class SettingsApp(BilanPage, SauvegardePage, SaintLambertPage, DefenderPage, AsrPage, ExclusionsPage, DemarragePage,
+                  CameraMicroPage, NavigationPage, ReseauPage, LogicielsPage, QuarantainePage, HistoriquePage, AProposPage):
     def __init__(self, page: str = "posture"):
         self.root = tk.Tk()
         setup_root(self.root, WINDOW_TITLE)
@@ -129,6 +130,8 @@ class SettingsApp(BilanPage, SaintLambertPage, DefenderPage, AsrPage, Exclusions
             self.load_software(fresh=False)
         elif key == "posture" and not self.posture_loading:
             self.load_posture()
+        elif key == "backup" and not self.bk_busy:
+            self.load_backup()
 
     def _page(self, title: str, subtitle: str) -> tuple[tk.Frame, tk.Frame]:
         outer = tk.Frame(self.content, bg=BG)

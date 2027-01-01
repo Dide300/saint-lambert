@@ -176,6 +176,63 @@ def cmd_intrusion(a, cfg):
     return 0
 
 
+def cmd_backup(a, cfg):
+    """État de la sauvegarde, sauvegarde, versions, vérification, restauration."""
+    from . import backup as b
+    rid = cfg.get("backup_repo_id")
+    if a.action == "etat":
+        days = b.days_since_last()
+        st = b.load_state()
+        print("Disque choisi : " + ("oui" if rid else "non (Réglages > Sauvegarde)"))
+        drive = b.find_repo_drive(rid) if rid else None
+        print("Disque branché : " + (drive or "non"))
+        print("Dernière sauvegarde : " + ("jamais" if days is None else
+                                          f"il y a {days:.1f} jour(s) — {st.get('files', 0)} fichiers, "
+                                          f"{b.human_size(st.get('size', 0))}"))
+        print("Dossiers : " + " ; ".join(cfg.get("backup_sources") or b.default_sources()))
+        return 0
+    if a.action == "lancer":
+        def show(p):
+            if p.files_total:
+                print(f"\r{p.phase} {p.files_done}/{p.files_total}  {b.human_size(p.bytes_new)} copiés   ", end="", flush=True)
+        res, drive = b.run_job(cfg, progress=show)
+        print(f"\nTerminé sur {drive} : {b.summary(res)}")
+        for path, why in res.errors:
+            print(f"  non sauvegardé : {path} ({why})")
+        return 1 if res.errors else 0
+    drive = b.find_repo_drive(rid) if rid else None
+    if a.disque:
+        drive = a.disque
+    if not drive:
+        print("Disque de sauvegarde introuvable (branchez-le, ou indiquez --disque E:).")
+        return 1
+    try:
+        repo = b.open_repo(b.drive_root(drive))
+    except b.WrongPassword:
+        import getpass
+        repo = b.open_repo(b.drive_root(drive), getpass.getpass("Mot de passe de la sauvegarde : "))
+    if a.action == "versions":
+        for s in b.list_snapshots(repo, with_details=True):
+            print(f"{s.name}   {s.files:>7} fichiers   {b.human_size(s.size)}")
+        return 0
+    if a.action == "verifier":
+        n, bad = b.verify(repo, full=True)
+        print(f"{n} fichiers vérifiés, {len(bad)} problème(s)")
+        for k, why in bad:
+            print(f"  {k} : {why}")
+        return 1 if bad else 0
+    if a.action == "restaurer":
+        if not a.version or not a.vers:
+            print("Indiquez --version AAAA-MM-JJ_HH-MM-SS (voir « backup versions ») et --vers DOSSIER.")
+            return 1
+        n, errs = b.restore(repo, a.version, a.vers, a.chemins or None)
+        print(f"{n} fichier(s) restauré(s) dans {a.vers}, {len(errs)} erreur(s)")
+        for k, why in errs:
+            print(f"  {k} : {why}")
+        return 1 if errs else 0
+    return 1
+
+
 def setup_user(argv) -> int:
     """Réglages propres à l'utilisateur (appelé par l'installateur, sans droits élevés)."""
     from . import autostart
@@ -251,6 +308,14 @@ def main(argv=None) -> int:
 
     it = sub.add_parser("intrusion", help="vérifier les gardes anti-intrusion")
     it.set_defaults(fn=cmd_intrusion, pause=False)
+
+    bk = sub.add_parser("backup", help="sauvegarde chiffrée : etat, lancer, versions, verifier, restaurer")
+    bk.add_argument("action", choices=["etat", "lancer", "versions", "verifier", "restaurer"], nargs="?", default="etat")
+    bk.add_argument("--disque", help="lettre du disque (E:) ou dossier, si différent du disque enregistré")
+    bk.add_argument("--version", help="version à restaurer (AAAA-MM-JJ_HH-MM-SS)")
+    bk.add_argument("--vers", help="dossier où restaurer")
+    bk.add_argument("chemins", nargs="*", help="fichiers ou dossiers à restaurer (ex. Documents/Factures) ; vide = tout")
+    bk.set_defaults(fn=cmd_backup, pause=False)
 
     a = ap.parse_args(argv)
     code = a.fn(a, config.load())

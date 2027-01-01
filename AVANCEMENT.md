@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.9.3** publiée le 01/01/2027 (point « Pilotes et BIOS »). **1.9.4** prête à publier (réglages découpés en un fichier par page) |
+| Saint-Lambert | **1.9.4** installée et vérifiée le 01/01/2027. **2.0.0** prête à publier (sauvegarde chiffrée sur disque externe) |
 | Anti-intrusion | ✅ Journal de Defender lisible depuis le compte standard (repère posé à l'événement 4289). Bilan : **14/15** (01/01/2027, 19:31) : Assistance à distance désactivée ; reste seulement les logiciels à mettre à jour (reporté) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
@@ -27,6 +27,23 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 2.0.0 — 01/01/2027
+- **Sauvegarde intégrée** (nouvelle page « Sauvegarde », juste après le bilan) :
+  - Copie de vos dossiers sur un disque USB externe, dans un dossier `SaintLambert-Sauvegarde` (le reste du disque n'est pas touché). Par défaut : Documents, Images et Bureau, à leur emplacement réel. D'autres dossiers s'ajoutent en un clic, et des exclusions sont prévues (`node_modules`, `.venv`, `__pycache__`, fichiers temporaires…).
+  - **Chiffrement AES-256-GCM** de tout : contenu, noms des fichiers, liste des dossiers. Un disque perdu ou volé ne révèle rien, pas même les noms. Chaque bloc de 4 Mo est authentifié : un fichier abîmé, tronqué ou modifié est détecté.
+  - **Mot de passe** (10 caractères minimum, une phrase est idéale) : il protège une clé aléatoire de 256 bits (scrypt). Sur ce PC, la clé est aussi gardée protégée par Windows (DPAPI) : les sauvegardes automatiques n'ont pas besoin du mot de passe. Pour restaurer sur un autre PC, le mot de passe suffit.
+  - **Versions** : un instantané par sauvegarde. Un fichier inchangé n'est pas recopié (dédoublonnage par contenu) : seule la première sauvegarde est longue. On garde une version par jour pendant 14 jours, une par semaine pendant 8 semaines et une par mois pendant 12 mois ; les fichiers que plus aucune version n'utilise sont effacés. Aucun fichier n'est jamais effacé si une seule version est illisible.
+  - **Automatique** : dès que le disque est branché, si la dernière sauvegarde a plus de 20 heures, puis une notification « Vous pouvez débrancher le disque ». Le disque de sauvegarde n'est pas analysé comme une clé USB. Un rappel est envoyé si aucune sauvegarde n'a été faite depuis 7 jours (réglable).
+  - **Restaurer** : parcourir une version (arborescence et recherche), restaurer la sélection ou tout, dans un dossier « Restauration du … ». Vos fichiers actuels ne sont jamais écrasés. Chaque fichier restauré est contrôlé par son empreinte.
+  - **Vérifier** : relit et déchiffre toute la dernière version.
+  - Une seule sauvegarde à la fois (barre des tâches ou fenêtre).
+  - Menu de la barre des tâches : « Sauvegarder maintenant ».
+  - Rapport hebdomadaire : section « Sauvegarde », et conseil si aucune sauvegarde n'existe ou si la dernière a plus de 7 jours.
+  - Ligne de commande : `saintlambert backup etat | lancer | versions | verifier | restaurer --version … --vers DOSSIER [chemins]`.
+  - Nouvelle dépendance : `cryptography` (bibliothèque de référence pour Python).
+- Essais : 200 Mo et 2 000 fichiers en 4 s la première fois, 0,06 s la fois suivante (rien de changé).
+- 58 tests automatiques, dont 7 pour la sauvegarde : aller-retour complet, rien de lisible sur le disque, fichier modifié ou tronqué détecté, rétention, nettoyage, mot de passe, clé locale (DPAPI sur Windows), dossiers Windows, tâche complète et rapport.
 
 ### 1.9.4 — 01/01/2027
 - **Entretien : la fenêtre de réglages est découpée en un fichier par page.** Rien ne change à l'écran.
@@ -253,7 +270,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - [x] **Tests GitHub à chaque envoi** (1.9.0 : ils existaient déjà ; la publication se fait maintenant en deux temps) (pas seulement à la publication d'une version) : les erreurs propres à Windows apparaissent avant de créer le tag.
 
 *2.0 : la sauvegarde*
-- [ ] **Sauvegarde intégrée** : chiffrée et versionnée, vers un disque USB externe (lancée automatiquement au branchement), puis OVHcloud plus tard. Nextcloud n'est pas une sauvegarde : un rançongiciel chiffrerait aussi la copie synchronisée.
+- [x] ~~**Sauvegarde intégrée** : chiffrée et versionnée, vers un disque USB externe (lancée automatiquement au branchement)~~ (fait en 2.0.0) ; OVHcloud plus tard. Nextcloud n'est pas une sauvegarde : un rançongiciel chiffrerait aussi la copie synchronisée.
 - [ ] **Fichiers-pièges anti-rançongiciel** : faux documents cachés dans Documents ; s'ils sont modifiés, alerte et arrêt du programme responsable. Double la protection des dossiers de Defender.
 
 *Entretien*

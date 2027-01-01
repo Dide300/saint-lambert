@@ -129,6 +129,14 @@ def collect(since: float, until: float) -> dict:
         data["has_key"] = bool(config.load().get("malwarebazaar_auth_key"))
     except Exception:
         data["has_key"] = True
+    try:
+        from . import backup, config as _c
+        st = backup.load_state()
+        data["backup"] = {"configured": bool(_c.load().get("backup_repo_id")), "last": st.get("last"),
+                          "files": st.get("files", 0), "size": st.get("size", 0), "errors": st.get("errors", 0),
+                          "runs": [e for e in events if e.get("kind") == "sauvegarde"]}
+    except Exception:
+        data["backup"] = None
     _refresh_software_check(data)
     data["advice"] = advice(data)
     return data
@@ -168,6 +176,15 @@ def advice(d: dict) -> list[str]:
     if d.get("analyses", {}).get("malveillant") and not d.get("quarantine"):
         tips.append("<b>Des fichiers dangereux ont été trouvés</b> : vérifiez qu'ils ont bien été isolés "
                     "(Réglages → Quarantaine) ou supprimés.")
+    bk = d.get("backup")
+    if bk is not None:
+        if not bk.get("configured"):
+            tips.append("<b>Aucune sauvegarde</b> : un rançongiciel ou une panne de disque ferait tout perdre. "
+                        "Réglages → Sauvegarde → « Choisir le disque… » (un disque USB externe suffit).")
+        elif not bk.get("last") or time.time() - bk["last"] > 7 * 86400:
+            days = int((time.time() - bk["last"]) / 86400) if bk.get("last") else None
+            tips.append(f"<b>Sauvegarde trop ancienne</b> : {'aucune sauvegarde encore' if days is None else f'la dernière date de {days} jours'}"
+                        ". Branchez le disque de sauvegarde : elle démarre toute seule.")
     if not d.get("has_key", True):
         tips.append("<b>Clé abuse.ch manquante</b> : sans elle, ni les empreintes, ni les liens, ni les serveurs "
                     "malveillants ne sont vérifiés. Réglages → Saint-Lambert → « Obtenir une clé gratuite ».")
@@ -254,6 +271,26 @@ def render_html(d: dict) -> str:
     parts.append(f"<section><h2>Bilan de sécurité : {score}</h2>"
                  f"<p class='empty'>{_e(post['windows']) + ' · ' if post else ''}{_e(trend)}</p>"
                  + _table(["État", "Point", "Détail"], rows, "Tous les points sont au vert.") + "</section>")
+
+    # Sauvegarde
+    bk = d.get("backup")
+    if bk is not None:
+        if not bk.get("configured"):
+            note = "<span class='warn'>Pas encore configurée.</span>"
+        elif not bk.get("last"):
+            note = "<span class='warn'>Disque choisi, aucune sauvegarde encore.</span>"
+        else:
+            from .backup import human_size
+            age = (time.time() - bk["last"]) / 86400
+            cls = "ok" if age <= 7 else "warn" if age <= 14 else "bad"
+            note = (f"<span class='{cls}'>Dernière sauvegarde le {_e(_fmt_ts(bk['last']))}</span> · "
+                    f"{bk.get('files', 0)} fichiers, {_e(human_size(bk.get('size', 0)))}")
+        rows = [[_e(_fmt_ts(r["t"])), _e(r.get("files", "")), _e(r.get("new_files", "")),
+                 '<span class="ok">complète</span>' if not r.get("errors") else
+                 f'<span class="warn">{_e(r["errors"])} fichier(s) non sauvegardé(s)</span>'] for r in bk.get("runs", [])]
+        parts.append(f"<section><h2>Sauvegarde</h2><p class='empty'>{note}</p>"
+                     + (_table(["Date", "Fichiers", "Nouveaux ou modifiés", "Résultat"], rows, "") if rows else "")
+                     + "</section>")
 
     # Alertes
     by_kind = Counter(ALERT_KINDS.get(a.get("alert_kind"), a.get("alert_kind", "")) for a in d["alerts"])

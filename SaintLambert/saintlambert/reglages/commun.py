@@ -16,6 +16,7 @@ VERDICT_COLORS = {"propre": GREEN, "suspect": AMBER, "malveillant": RED}
 
 PAGES = [
     ("posture", "Bilan de sécurité"),
+    ("backup", "Sauvegarde"),
     ("sl", "Saint-Lambert"),
     ("defender", "Defender"),
     ("asr", "Règles ASR"),
