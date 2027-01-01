@@ -11,7 +11,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.5.0** installée le 01/01/2027. **1.6.0** prête à publier (logiciels, clés USB) |
+| Saint-Lambert | **1.6.0** installée le 01/01/2027 |
+| Logiciels (winget) | Lecture validée sur le PC : les 10 mises à jour affichées par `winget upgrade` sont toutes reconnues (01/01/2027) |
 | Bilan de sécurité | ✅ **11 sur 11** points au vert (01/01/2027) : Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, chiffrement du disque, SmartScreen, DNS4EU |
 | DNS4EU | ✅ Actif sur le PC (Wi-Fi et Ethernet) ; DNS d'origine sauvegardés |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
@@ -31,6 +32,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - Ligne de commande : `saintlambert-cli software` (et `--raw` pour la sortie brute de winget).
 - Correction : Windows 11 apparaissait comme « Windows 10 » dans le bilan (le registre de Windows n'a jamais été mis à jour par Microsoft).
 - 29 tests automatiques.
+- Première construction GitHub refusée : un test de clé USB supposait qu'un dossier « .nom » est caché, vrai sous Linux mais pas sous Windows (où c'est un attribut). Test corrigé, tag v1.6.0 déplacé, construction réussie.
 
 ### 1.5.0 — 01/01/2027
 - **Bilan de sécurité** (nouvelle page, ouverte en premier dans les réglages) : 11 points de contrôle, lus **sans droits administrateur**, donc aussi depuis un compte standard.
@@ -117,6 +119,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - **Toujours vérifier la version** : la première ligne de `build.ps1` affiche la version construite. Plusieurs fois, un ancien zip a été pris par erreur.
 - **PowerShell 5.1** abîme les guillemets imbriqués passés aux programmes externes : passer par une variable (`$u = gh api user | ConvertFrom-Json`).
 - **Avertissement GitHub « Node.js 20 is deprecated »** : corrigé en 1.4.0.
+- **Tester sous Windows, pas seulement sous Linux :** les tests tournent sur Windows dans GitHub Actions ; un test qui passe chez Claude (Linux) peut échouer là-bas.
+- **winget depuis le bon compte :** lancer `saintlambert-cli software` dans un PowerShell normal (compte Asus), pas en administrateur, sinon winget regarde les logiciels du compte administrateur.
 - **Compte standard :** les boutons « administrateur » de Saint-Lambert et ses mises à jour demandent le mot de passe du compte administrateur. Un changement de type de compte ne s'applique qu'après une nouvelle ouverture de session.
 - **Les fichiers de règles YARA en clair sont pris pour des virus par Defender** : ne jamais les laisser en clair sur le disque (stockage brouillé depuis la 1.3.2).
 - **Claude peut lire les alertes et le journal sur le PC** (lecture seule, `%APPDATA%\SaintLambert`), et copier les nouvelles versions dans `C:\Antivirus-Saint-Lambert`.
