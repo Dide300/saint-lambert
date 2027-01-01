@@ -29,7 +29,7 @@ def main(argv=None) -> int:
         tray_main()
         return 0
     if cmd == "settings":
-        from .settings_window import main as settings_main
+        from .reglages import main as settings_main
         settings_main(argv[1:])
         return 0
     if cmd == "alerts":

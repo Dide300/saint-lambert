@@ -866,3 +866,14 @@ def test_posture_drivers():
     assert c.action.startswith("ack:") and c.action_label == "C'est la dernière version"
     # Rien de lisible : inconnu, hors du score
     assert p._drivers({}, now).status == p.UNKNOWN
+
+
+def test_settings_pages_assembled():
+    """La fenêtre de réglages est découpée en un fichier par page : chaque page du menu doit exister."""
+    import pytest
+    pytest.importorskip("tkinter")
+    from saintlambert.reglages import PAGES, SettingsApp
+    for key, _ in PAGES:
+        assert callable(getattr(SettingsApp, f"_page_{key}", None)), key
+    names = [k for base in SettingsApp.__mro__[1:-1] for k in vars(base) if not k.startswith("__")]
+    assert len(names) == len(set(names)), "une méthode est définie dans deux pages"

@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.9.2** installée le 01/01/2027. **1.9.3** prête à publier (point « Pilotes et BIOS » dans le bilan) |
+| Saint-Lambert | **1.9.3** publiée le 01/01/2027 (point « Pilotes et BIOS »). **1.9.4** prête à publier (réglages découpés en un fichier par page) |
 | Anti-intrusion | ✅ Journal de Defender lisible depuis le compte standard (repère posé à l'événement 4289). Bilan : **14/15** (01/01/2027, 19:31) : Assistance à distance désactivée ; reste seulement les logiciels à mettre à jour (reporté) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
@@ -27,6 +27,18 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.9.4 — 01/01/2027
+- **Entretien : la fenêtre de réglages est découpée en un fichier par page.** Rien ne change à l'écran.
+  - Avant : un seul fichier `settings_window.py` de près de 2 000 lignes pour les 13 pages.
+  - Maintenant : un dossier `saintlambert/reglages/` :
+    - `fenetre.py` : la fenêtre, le menu de gauche, la barre du bas, les tâches de fond et les outils communs à plusieurs pages ;
+    - `commun.py` : les constantes partagées ;
+    - `pages/` : un fichier par page (`bilan.py`, `saint_lambert.py`, `defender.py`, `asr.py`, `exclusions.py`, `demarrage.py`, `camera_micro.py`, `navigation.py`, `reseau.py`, `logiciels.py`, `quarantaine.py`, `historique.py`, `a_propos.py`), de 40 à 270 lignes chacun.
+  - Les composants communs (cartes, interrupteurs, boutons) restent dans `widgets.py`, comme avant.
+  - Vérifié : les 13 pages sont identiques au pixel près avant et après (captures comparées), les 112 fonctions de la fenêtre sont toutes présentes et aucune n'est définie deux fois.
+- Nouveau test : chaque page du menu existe bien dans la fenêtre assemblée.
+- 52 tests automatiques.
 
 ### 1.9.3 — 01/01/2027
 - **Bilan de sécurité : 16 points**, avec un nouveau point « Pilotes et BIOS » :
@@ -245,7 +257,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - [ ] **Fichiers-pièges anti-rançongiciel** : faux documents cachés dans Documents ; s'ils sont modifiés, alerte et arrêt du programme responsable. Double la protection des dossiers de Defender.
 
 *Entretien*
-- [ ] Découper la fenêtre de réglages (près de 2 000 lignes dans un seul fichier) en un fichier par page.
+- [x] ~~Découper la fenêtre de réglages en un fichier par page~~ (fait en 1.9.4)
 - [x] ~~Point « Pilotes » dans le bilan~~ (fait en 1.9.3) : pilotes en attente dans Windows Update, pilote graphique de plus de 2 ans, BIOS très ancien.
 
 *Déconseillé* (contraire à l'esprit « sans artifices ») : moteur antivirus maison, VPN, « nettoyeur » ou « optimiseur ». Defender reste le moteur ; Saint-Lambert reste le compagnon léger qui surveille autour.
