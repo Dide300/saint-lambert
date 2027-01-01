@@ -11,7 +11,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.8.1** installée le 01/01/2027. **1.9.0** prête à publier (anti-intrusion) |
+| Saint-Lambert | **1.9.0** installée le 01/01/2027 (publiée en deux temps : tests ✓, puis tag). **1.9.1** prête à publier (logiciels bloqués par l'anti-rançongiciel) |
+| Anti-intrusion | ✅ Journal de Defender lisible depuis le compte standard (repère posé à l'événement 4289). Bilan : **14/15** (01/01/2027, 19:31) : Assistance à distance désactivée ; reste seulement les logiciels à mettre à jour (reporté) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
 | Réseau | ✅ Validé sur le PC : 15 connexions lues (IPv4 et IPv6), **4 509 serveurs malveillants** dans les listes (ThreatFox 4 508, Feodo 1). URLhaus répond avec la clé abuse.ch. Le DNS chiffré vers DNS4EU (86.54.11.1:443) est bien visible |
@@ -26,6 +27,13 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.9.1 — 01/01/2027
+- **Logiciel bloqué par la protection anti-rançongiciel** (Autodesk Fusion, 01/01/2027) : Defender empêchait Fusion360.exe de modifier les dossiers protégés (Documents…). Ce n'est pas Saint-Lambert qui bloquait, mais la protection de Defender activée par le profil « Defender épuré » ; Saint-Lambert 1.9.0 affichait seulement une notification.
+  - Désormais, une **alerte** s'ouvre avec **« Autoriser ce logiciel »** (une demande administrateur) ou « Laisser bloqué ». Les composants de Windows restent en simple notification.
+  - Les logiciels qui changent de dossier à chaque mise à jour (Fusion : `…\webdeploy\production\<empreinte>\Fusion360.exe`, Discord `app-1.2.3`…) sont autorisés avec un `*` à la place du dossier variable, pour que l'autorisation survive aux mises à jour.
+  - Le message de Defender est mieux lu (programme bloqué et fichier visé, en français et en anglais).
+- 48 tests automatiques.
 
 ### 1.9.0 — 01/01/2027
 - **Anti-intrusion** (nouvelle carte dans la page Saint-Lambert), contre les techniques les plus répandues en 2026 :

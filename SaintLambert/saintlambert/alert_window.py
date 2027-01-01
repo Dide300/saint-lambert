@@ -123,13 +123,17 @@ class AlertCenter:
             if k == "exclusion":
                 button(bar, "Retirer l'exclusion", lambda: self._act(aid, status, self._def_remove_exclusion, a),
                        "accent").pack(side="left")
+            elif k == "blocked":
+                button(bar, "Autoriser ce logiciel", lambda: self._act(aid, status, self._def_allow_app, a),
+                       "accent").pack(side="left")
             elif k == "detection":
                 button(bar, "Historique de protection", lambda: self._act(aid, status, self._def_open_history, a),
                        "accent").pack(side="left")
             else:
                 button(bar, "Ouvrir Sécurité Windows", lambda: self._act(aid, status, self._def_open_settings, a),
                        "accent").pack(side="left")
-            button(bar, "C'est moi" if k in ("exclusion", "protection_off") else "Compris",
+            button(bar, "C'est moi" if k in ("exclusion", "protection_off") else "Laisser bloqué" if k == "blocked"
+                   else "Compris",
                    lambda: self._act(aid, status, lambda _a: ("OK.", True), a)).pack(side="left", padx=6)
         elif a.get("kind") == "network":
             d = a["data"]
@@ -242,6 +246,13 @@ class AlertCenter:
         if bad:
             raise RuntimeError(bad[0].message or "Échec")
         return "Exclusion retirée : Defender analyse à nouveau cet élément.", True
+
+    @staticmethod
+    def _def_allow_app(a: dict) -> tuple[str, bool]:
+        from . import defender_watch
+        pattern = a["data"].get("pattern") or a["data"].get("process")
+        defender_watch.allow_app(pattern)
+        return f"Autorisé : {pattern}\nRelancez le logiciel (Defender l'applique au prochain démarrage du programme).", True
 
     @staticmethod
     def _def_open_history(a: dict) -> tuple[str, bool]:

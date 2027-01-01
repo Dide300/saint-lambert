@@ -779,3 +779,22 @@ def test_posture_intrusion_points():
     assert h(proxy={"enable": 1, "server": "127.0.0.1:8888", "pac": ""}).status == p.WARN
     assert h(winhttp="Serveur(s) proxy : 10.0.0.1:3128").status == p.WARN
     assert h(winhttp="Paramètres actuels du proxy WinHTTP : Accès direct (aucun serveur proxy).").status == p.OK
+
+
+
+# ---------------------------------------------------------------- 1.9.1 : logiciels bloqués par l'anti-rançongiciel
+def test_cfa_block_and_pattern():
+    from saintlambert import defender_watch as d
+    fusion = r"C:\Users\Asus\AppData\Local\Autodesk\webdeploy\production\27ba7692ac919f914044ebeeaad309dd18563177\Fusion360.exe"
+    assert d.cfa_pattern(fusion) == r"C:\Users\Asus\AppData\Local\Autodesk\webdeploy\production\*\Fusion360.exe"
+    assert d.cfa_pattern(r"C:\Users\Asus\AppData\Local\Discord\app-1.0.9175\Discord.exe").endswith(r"Discord\*\Discord.exe")
+    code = r"C:\Users\Asus\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+    assert d.cfa_pattern(code) == code                                     # rien de variable : chemin exact
+    msg = ("Controlled Folder Access blocked a change.\n Path: C:\\Users\\Asus\\Documents\\Fusion 360\\a.f3d\n"
+           f" Process Name: {fusion}\n")
+    f = d.interpret(d.Event(1, 1123, "", msg))
+    assert f.kind == "blocked" and "Fusion360.exe" in f.title and f.data["process"] == fusion
+    assert f.data["path"].endswith("a.f3d") and f.data["pattern"].endswith(r"production\*\Fusion360.exe")
+    fr = ("L'accès contrôlé aux dossiers a bloqué une modification.\n Chemin d'accès : C:\\Users\\Asus\\Documents\\x.txt\n"
+          f" Nom du processus : {fusion}\n")
+    assert d.interpret(d.Event(2, 1123, "", fr)).data["process"] == fusion

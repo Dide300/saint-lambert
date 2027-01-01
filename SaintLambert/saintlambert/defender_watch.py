@@ -109,9 +109,18 @@ def interpret(ev: Event) -> Finding | None:
                        "La protection contre les falsifications a empêché une modification de Defender : un "
                        "programme a essayé de l'affaiblir. " + (_field(msg, "Value", "Valeur") or ""), "élevée")
     if ev.id in (1121, 1123):
-        path = _field(msg, "Path", "Chemin") or _field(msg, "Process Name", "Nom du processus")
-        what = "une action suspecte (règle ASR)" if ev.id == 1121 else "une modification d'un dossier protégé"
-        return Finding("blocked", f"Defender a bloqué {what}", path, "moyenne", data={"path": path, "event": ev.id})
+        proc = _field(msg, "Process Name", "Nom du processus", "Nom de processus")
+        target = _field(msg, "Path", "Chemin d'accès", "Chemin")
+        if not proc and target.lower().endswith(".exe"):
+            proc, target = target, ""
+        name = re.split(r"[\\/]", proc)[-1] if proc else "un programme"
+        if ev.id == 1121:
+            title = f"Defender a bloqué une action suspecte de {name} (règle ASR)"
+        else:
+            title = f"Protection anti-rançongiciel : {name} a été empêché de modifier vos dossiers"
+        detail = proc + (f"\nFichier visé : {target}" if target else "")
+        return Finding("blocked", title, detail, "moyenne",
+                       data={"process": proc, "path": target, "event": ev.id, "pattern": cfa_pattern(proc) if proc else ""})
     if ev.id in (1116, 1117):
         name = _field(msg, "Name", "Nom")
         path = re.sub(r"^(file|containerfile|process):_", "", _field(msg, "Path", "Chemin"), flags=re.I)
@@ -120,6 +129,27 @@ def interpret(ev: Event) -> Finding | None:
                        (f"{path}" if path else "") + (f" — action : {action}" if action else ""), "élevée",
                        data={"name": name, "path": path, "action": action, "event": ev.id})
     return None
+
+
+_VOLATILE = re.compile(r"^([0-9a-f]{16,}|\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?|"
+                       r"(app-)?\d+(\.\d+){1,3}(-[\w.]+)?)$", re.I)
+
+
+def cfa_pattern(exe: str) -> str:
+    r"""Chemin à autoriser dans la protection anti-rançongiciel, avec * à la place des dossiers qui changent à chaque
+    mise à jour (ex. Autodesk Fusion : ...\webdeploy\production\<empreinte>\Fusion360.exe)."""
+    parts = re.split(r"([\\/])", exe)
+    return "".join("*" if i % 2 == 0 and i < len(parts) - 1 and _VOLATILE.match(p) else p for i, p in enumerate(parts))
+
+
+def allow_app(pattern: str) -> None:
+    """Autorise un programme à modifier les dossiers protégés (une demande administrateur)."""
+    from . import defender_control as dc
+    q = "'" + pattern.replace("'", "''") + "'"
+    res = dc.run_elevated([(f"Autoriser {pattern}", f"Add-MpPreference -ControlledFolderAccessAllowedApplications {q}")])
+    bad = [r for r in res if not r.ok]
+    if bad:
+        raise RuntimeError(bad[0].message or "Échec de la commande administrateur")
 
 
 def own_change_recent(now: float | None = None) -> bool:

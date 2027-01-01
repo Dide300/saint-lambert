@@ -277,7 +277,16 @@ class TrayApp:
                         self.analyzer.log.warning("Defender (%s) : %s — %s", ev.id, f.title, f.detail)
                         if f.kind == "blocked":
                             journal.record("defender_bloque", f.title, detail=f.detail, event=ev.id)
-                            self._notify("Defender", f"{f.title}\n{f.detail}"[:250])
+                            proc = str(f.data.get("process", ""))
+                            if ev.id == 1123 and proc and not proc.lower().startswith("c:\\windows\\"):
+                                if alerts.add("defender", f.title, f.detail + "\nSi c'est un logiciel que vous utilisez, "
+                                              "autorisez-le ; sinon, laissez-le bloqué.",
+                                              "cfa|" + f.data.get("pattern", proc).lower(),
+                                              {"kind": "blocked", "event": ev.id, "time": ev.time, **f.data}):
+                                    self._notify("Defender", f.title[:250])
+                                    self._open_alerts()
+                            else:
+                                self._notify("Defender", f"{f.title}\n{f.detail}"[:250])
                             continue
                         key = f"def|{f.kind}|{f.data.get('name', '')}|{f.data.get('path', '') or f.detail}"
                         if alerts.add("defender", f.title, f.detail, key, {"kind": f.kind, "event": ev.id,
