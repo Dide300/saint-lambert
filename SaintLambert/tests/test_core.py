@@ -600,3 +600,60 @@ def test_weekly_report_content():
     path = report.generate(days=7)
     assert path.exists() and path.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
     assert report.state()["last"] > 0
+
+
+def test_report_software_point_is_fresh():
+    from saintlambert import report
+    from saintlambert import posture as p
+    raw = _good_raw(); raw["software"] = {"count": 9, "names": ["A"]}
+    rep = p.evaluate(raw)
+    d = {"posture": {"score": rep.score, "issues": [c.to_dict() for c in rep.checks if c.status != p.OK]},
+         "software_pending": [{"name": "B", "version": "1", "available": "2"}]}
+    report._refresh_software_check(d)
+    assert d["posture"]["score"] == (11, 12) and "1 logiciel à mettre à jour" in d["posture"]["issues"][0]["detail"]
+    d["software_pending"] = []
+    report._refresh_software_check(d)
+    assert d["posture"]["score"] == (12, 12) and d["posture"]["issues"] == []
+
+
+def test_network_trusts_own_install_dir(monkeypatch):
+    from saintlambert import network_watch as n, paths
+    monkeypatch.setattr(paths, "INSTALL_DIR", Path(r"C:\Program Files\Saint-Lambert"))
+    assert n.trusted_location(r"C:\Program Files\Saint-Lambert\saintlambert-cli.exe")
+    assert not n.trusted_location(r"C:\Program Files\Saint-Lambert-faux\x.exe")
+    assert n.trusted_location(r"C:\Windows\explorer.exe")
+
+
+# ---------------------------------------------------------------- 1.8.1 : fausses alertes
+def test_shared_hosting_ips_ignored(monkeypatch):
+    from saintlambert import network_watch as n, threat_intel as t
+    assert t.is_shared("216.198.79.1") and t.is_shared("104.16.132.229") and t.is_shared("2606:4700::6810:84e5")
+    assert not t.is_shared("185.220.101.7")
+    tf = {"data": [{"ioc": "216.198.79.1:443", "ioc_type": "ip:port", "malware_printable": "Unknown malware",
+                    "confidence_level": 100},
+                   {"ioc": "185.220.101.7:8080", "ioc_type": "ip:port", "malware_printable": "AsyncRAT",
+                    "confidence_level": 100}]}
+    assert set(t.parse_threatfox(tf)) == {"185.220.101.7"}
+    old_table = {"ips": {"216.198.79.1": {"malware": "Unknown malware"}, "185.220.101.7": {"malware": "AsyncRAT"}}}
+    assert t.lookup_ip("216.198.79.1", old_table) is None                      # liste déjà téléchargée
+    monkeypatch.setattr(n, "signatures", lambda paths: {p: (True, "Google LLC") for p in paths})
+    n.BASELINE_FILE.unlink(missing_ok=True)
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    n.check([n.Conn(1, chrome, "8.8.8.8", 443)])                               # Chrome appris (signé)
+    ev = n.check([n.Conn(1, chrome, "216.198.79.1", 443), n.Conn(1, chrome, "185.220.101.7", 8080)],
+                 intel=old_table, alerted_ips=set())
+    assert [(e.kind, e.conn.remote, e.signed, e.publisher) for e in ev] == [("bad_ip", "185.220.101.7", True, "Google LLC")]
+    assert n.check([n.Conn(1, chrome, "185.220.101.7", 8080)], intel=old_table, alerted_ips=set(),
+                   ignored_ips=["185.220.101.7"]) == []                        # « Ignorer cette adresse »
+
+
+def test_burn_runonce_trusted():
+    from saintlambert import persistence
+    loc = r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce"
+    cmd = r'"C:\ProgramData\Package Cache\{f2a88096-3fb7-490f-b289-ad70b99a8f5e}\gfx_win_101.2115.exe" /burn.runonce'
+    e = persistence.Entry("run|x|{f2a88096}", "run", "{f2a88096-3fb7-490f-b289-ad70b99a8f5e}", cmd, loc, "machine")
+    assert e.trusted_location
+    user = persistence.Entry("run|y", "run", "{x}", cmd, r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce", "user")
+    assert not user.trusted_location                                           # écrit sans droits admin : signalé
+    other = persistence.Entry("run|z", "run", "{x}", r'"C:\ProgramData\Package Cache\{x}\setup.exe"', loc, "machine")
+    assert not other.trusted_location

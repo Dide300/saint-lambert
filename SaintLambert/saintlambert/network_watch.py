@@ -241,7 +241,15 @@ def learning(d: dict, now: float | None = None) -> bool:
 
 
 def trusted_location(exe: str) -> bool:
-    return exe.lower().startswith(TRUSTED_DIRS)
+    """Composants de Windows et Saint-Lambert lui-même (pas signé numériquement)."""
+    low = exe.lower()
+    if low.startswith(TRUSTED_DIRS):
+        return True
+    try:
+        from .paths import INSTALL_DIR
+        return low.startswith(str(INSTALL_DIR).lower().rstrip("\\") + "\\")
+    except Exception:
+        return False
 
 
 def decide(exe: str, known: dict, in_learning: bool, signed: bool, only_unsigned: bool) -> str:
@@ -256,7 +264,7 @@ def decide(exe: str, known: dict, in_learning: bool, signed: bool, only_unsigned
 
 
 def check(conns: list[Conn], only_unsigned: bool = True, intel: dict | None = None,
-          alerted_ips: set | None = None) -> list[Event]:
+          alerted_ips: set | None = None, ignored_ips: list | set | None = None) -> list[Event]:
     """Compare les connexions aux programmes connus et aux listes de serveurs malveillants."""
     d = load()
     known = d.get("programs", {})
@@ -264,11 +272,13 @@ def check(conns: list[Conn], only_unsigned: bool = True, intel: dict | None = No
     events: list[Event] = []
 
     # 1. Serveurs de contrôle connus : alerte même pendant l'apprentissage
-    table = (intel or {}).get("ips") or {}
+    from .threat_intel import lookup_ip
+    ignored = set(ignored_ips or [])
     for c in conns:
-        info = table.get(c.remote)
+        info = lookup_ip(c.remote, intel) if intel and c.remote not in ignored else None
         if info and (alerted_ips is None or (c.exe, c.remote) not in alerted_ips):
-            events.append(Event("bad_ip", c, intel=info))
+            k = known.get(c.exe.lower(), {}) if c.exe else {}
+            events.append(Event("bad_ip", c, bool(k.get("signed")), k.get("publisher", ""), intel=info))
             if alerted_ips is not None:
                 alerted_ips.add((c.exe, c.remote))
 
@@ -283,6 +293,8 @@ def check(conns: list[Conn], only_unsigned: bool = True, intel: dict | None = No
     learned = {}
     for low, c in new.items():
         signed, pub = sigs.get(c.exe, (False, ""))
+        if not pub and trusted_location(c.exe):
+            pub = "Windows" if c.exe.lower().startswith(TRUSTED_DIRS) else "Saint-Lambert"
         verdict = decide(c.exe, known, in_learning, signed, only_unsigned)
         learned[low] = {"path": c.exe, "first": time.time(), "signed": signed, "publisher": pub,
                         "remote": f"{c.remote}:{c.port}", "alerted": verdict == "alert"}

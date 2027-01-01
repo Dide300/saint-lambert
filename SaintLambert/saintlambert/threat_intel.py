@@ -163,10 +163,37 @@ def parse_threatfox(js: dict) -> dict[str, dict]:
             continue
         ip = str(ioc.get("ioc", "")).rsplit(":", 1)[0].strip("[]") if ioc.get("ioc_type") == "ip:port" \
             else str(ioc.get("ioc", ""))
-        if _is_ip(ip) and int(ioc.get("confidence_level") or 0) >= 50:
+        if _is_ip(ip) and not is_shared(ip) and int(ioc.get("confidence_level") or 0) >= 50:
             out[ip] = {"malware": ioc.get("malware_printable") or ioc.get("malware") or "logiciel malveillant",
                        "source": "ThreatFox", "threat": ioc.get("threat_type", "")}
     return out
+
+
+# Adresses partagées par des milliers de sites (hébergeurs et réseaux de diffusion) : une IP de ce type
+# apparaît dans les listes dès qu'UN site malveillant y est hébergé, alors que le PC visitait un site
+# normal. Elles sont ignorées pour éviter les fausses alertes (le filtrage par nom de site reste
+# assuré par DNS4EU et URLhaus).
+SHARED_RANGES = [ipaddress.ip_network(n) for n in (
+    # Vercel
+    "76.76.21.0/24", "66.33.60.0/24", "216.198.79.0/24", "64.29.17.0/24", "216.150.1.0/24", "216.150.16.0/24",
+    "198.169.1.0/24", "198.169.2.0/24", "64.239.109.0/24", "64.239.123.0/24",
+    # Cloudflare
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+    "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+    "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29",
+    "2c0f:f248::/32",
+    # Fastly, GitHub Pages, Netlify
+    "151.101.0.0/16", "2a04:4e40::/32", "185.199.108.0/22", "2606:50c0::/32", "75.2.60.5/32", "99.83.231.61/32",
+)]
+
+
+def is_shared(ip: str) -> bool:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in SHARED_RANGES if n.version == a.version)
 
 
 def _is_ip(s: str) -> bool:
@@ -217,4 +244,6 @@ def refresh_ips(key: str) -> str:
 
 
 def lookup_ip(ip: str, table: dict | None = None) -> dict | None:
+    if is_shared(ip):
+        return None
     return ((table if table is not None else load_ips()).get("ips") or {}).get(ip)

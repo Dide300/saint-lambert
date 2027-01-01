@@ -11,7 +11,9 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.7.0** installée le 01/01/2027. **1.8.0** prête à publier (rapport hebdomadaire, lien clé abuse.ch) |
+| Saint-Lambert | **1.8.0** installée le 01/01/2027. **1.8.1** prête à publier (fausses alertes) |
+| Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
+| Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
 | Réseau | ✅ Validé sur le PC : 15 connexions lues (IPv4 et IPv6), **4 509 serveurs malveillants** dans les listes (ThreatFox 4 508, Feodo 1). URLhaus répond avec la clé abuse.ch. Le DNS chiffré vers DNS4EU (86.54.11.1:443) est bien visible |
 | Logiciels (winget) | Lecture validée sur le PC : les 10 mises à jour affichées par `winget upgrade` sont toutes reconnues (01/01/2027) |
 | Bilan de sécurité | ✅ **11 sur 11** points au vert (01/01/2027) : Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, chiffrement du disque, SmartScreen, DNS4EU |
@@ -25,6 +27,13 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ## Historique des versions
 
+### 1.8.1 — 01/01/2027
+- **Fausse alerte réseau corrigée** : Chrome était signalé comme « contactant un serveur malveillant connu » (216.198.79.1, source ThreatFox). Cette adresse appartient à **Vercel**, un hébergeur qui sert des milliers de sites sur la même adresse : il suffit qu'un seul site malveillant y soit hébergé pour qu'elle figure dans les listes. Les adresses partagées des grands hébergeurs (Vercel, Cloudflare, Fastly, GitHub Pages, Netlify) sont désormais ignorées. Le filtrage par nom de site reste assuré par DNS4EU et URLhaus.
+- Alerte « serveur malveillant » : nouveau bouton **« Ignorer cette adresse »**. La signature du programme est reprise de ce qui est déjà connu (Chrome apparaissait « non signé »).
+- Démarrage : les fins d'installation après redémarrage des installateurs WiX/Burn (`C:\ProgramData\Package Cache\{…}\… /burn.runonce`, utilisés par .NET, le pilote Intel…) ne sont plus signalées, seulement si elles sont écrites avec les droits administrateur.
+- Rapport : le point « Logiciels à jour » reprend la liste la plus récente. Réseau : Saint-Lambert ne se compte plus lui-même comme programme inconnu ; les composants de Windows ont l'éditeur « Windows ».
+- 41 tests automatiques.
+
 ### 1.8.0 — 01/01/2027
 - **Rapport hebdomadaire** : chaque lundi à 9 h (ou au premier démarrage qui suit si le PC était éteint), une page HTML résume la semaine et s'ouvre dans le navigateur.
   - Contenu : bandeau (semaine calme ou agitée), chiffres clés, **« À faire »**, bilan de sécurité (et son point le plus bas de la semaine), alertes, fichiers analysés, clés USB, nouveaux programmes connectés, logiciels mis à jour et à mettre à jour.
@@ -33,7 +42,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
   - Nouveau journal des événements (alertes, bilans, clés USB, mises à jour, blocages), conservé 180 jours : les alertes traitées ne disparaissent plus de l'historique.
 - **Clé abuse.ch** : la carte explique à quoi sert la clé (MalwareBazaar, URLhaus, ThreatFox) et comment l'obtenir en 3 étapes, avec un bouton **« Obtenir une clé gratuite »** qui ouvre auth.abuse.ch. Si la clé manque, les pages Réseau et Navigation le signalent et renvoient vers ce bouton.
 - Réseau : adresses IPv6 entre crochets ; les services de Windows apparaissent par leur nom (« svchost.exe (système) »).
-- 37 tests automatiques.
+- 37 tests automatiques. Construction GitHub réussie du premier coup.
+- Corrigé en 1.8.1 : dans le rapport, le point « Logiciels à jour » du bilan reprend la liste la plus récente (le rapport annonçait 9 logiciels dans le bilan et 8 dans la liste) ; Saint-Lambert lui-même n'est plus compté comme programme inconnu par la surveillance réseau ; les composants de Windows y apparaissent avec l'éditeur « Windows ».
 
 ### 1.7.0 — 01/01/2027
 - **Réseau** (nouvelle page) : les programmes qui se connectent à Internet, lus directement dans Windows toutes les 10 s, sans droits administrateur.

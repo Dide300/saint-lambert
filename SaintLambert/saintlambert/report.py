@@ -128,8 +128,30 @@ def collect(since: float, until: float) -> dict:
         data["has_key"] = bool(config.load().get("malwarebazaar_auth_key"))
     except Exception:
         data["has_key"] = True
+    _refresh_software_check(data)
     data["advice"] = advice(data)
     return data
+
+
+def _refresh_software_check(data: dict) -> None:
+    """Le bilan date parfois de quelques heures : on met le point « Logiciels à jour » au niveau de la
+    liste la plus récente, pour que le rapport ne se contredise pas."""
+    post = data.get("posture")
+    if not post:
+        return
+    from . import posture
+    pend = data.get("software_pending") or []
+    c = posture._software({"software": {"count": len(pend), "names": [p["name"] for p in pend][:5]}})
+    issues = [i for i in post["issues"] if i.get("id") != "software"]
+    was_issue = len(issues) != len(post["issues"])
+    if c.status in (posture.WARN, posture.BAD):
+        issues.insert(0, c.to_dict())
+    ok, total = post["score"]
+    if was_issue and c.status == posture.OK:
+        ok += 1
+    elif not was_issue and c.status != posture.OK:
+        ok -= 1
+    post["issues"], post["score"] = issues, (ok, total)
 
 
 def advice(d: dict) -> list[str]:

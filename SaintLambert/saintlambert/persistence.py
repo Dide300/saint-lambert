@@ -86,6 +86,9 @@ class Entry:
             if any(p in loc for p in _TRUSTED_TASK_PATHS) and cmd.startswith("com {"):
                 return True
             return name.startswith(_TRUSTED_UPDATER_TASKS) and any(d in cmd for d in _TRUSTED_UPDATER_DIRS)
+        if self.category == "run" and "runonce" in self.location.lower() and self.scope == "machine" \
+                and cmd.startswith("c:\\programdata\\package cache\\{") and "/burn.runonce" in self.command.lower():
+            return True                    # fin d'installation après redémarrage (installateurs WiX/Burn : .NET, Intel…)
         if self.category == "run" and "runonce" in self.location.lower():
             name = self.name.lower()
             return name.startswith(_TRUSTED_RUN_PREFIXES) and any(d in cmd for d in _TRUSTED_RUN_DIRS)

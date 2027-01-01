@@ -61,6 +61,7 @@ DEFAULTS: dict = {
     "network_watch": True,             # alerte quand un nouveau programme se connecte à Internet
     "network_only_unsigned": True,     # … seulement s'il n'est pas signé numériquement
     "network_threat_lists": True,      # comparer les connexions aux serveurs malveillants connus (abuse.ch)
+    "network_ignored_ips": [],         # adresses signalées que vous avez choisi d'ignorer
     "urlhaus_enabled": True,           # vérifier le lien d'origine des téléchargements (URLhaus)
     # --- 1.8 : rapport hebdomadaire
     "weekly_report": True,             # un rapport chaque semaine

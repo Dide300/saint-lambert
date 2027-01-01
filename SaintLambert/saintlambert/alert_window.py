@@ -108,7 +108,11 @@ class AlertCenter:
             if d.get("exe"):
                 button(bar, "Bloquer l'accès Internet", lambda: self._act(aid, status, self._net_block, a),
                        "accent").pack(side="left")
-                button(bar, "Autoriser", lambda: self._act(aid, status, self._net_allow, a)).pack(side="left", padx=6)
+                if d.get("reason") == "bad_ip":
+                    button(bar, "Ignorer cette adresse", lambda: self._act(aid, status, self._net_ignore_ip, a)).pack(
+                        side="left", padx=6)
+                else:
+                    button(bar, "Autoriser", lambda: self._act(aid, status, self._net_allow, a)).pack(side="left", padx=6)
                 bar2 = tk.Frame(body, bg=CARD)
                 bar2.pack(fill="x", pady=(6, 0), before=status)
                 button(bar2, "Fermer le programme", lambda: self._act(aid, status, self._net_stop, a)).pack(side="left")
@@ -183,6 +187,15 @@ class AlertCenter:
         from . import network_watch
         network_watch.allow(a["data"]["exe"])
         return "Autorisé : ce programme ne sera plus signalé.", True
+
+    @staticmethod
+    def _net_ignore_ip(a: dict) -> tuple[str, bool]:
+        ip = a["data"]["remote"]
+
+        def add(cfg):
+            cfg["network_ignored_ips"] = sorted(set(cfg.get("network_ignored_ips", [])) | {ip})
+        config.update(add)
+        return f"{ip} ne sera plus signalée.", True
 
     @staticmethod
     def _net_stop(a: dict) -> tuple[str, bool]:

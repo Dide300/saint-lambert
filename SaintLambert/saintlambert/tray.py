@@ -258,7 +258,7 @@ class TrayApp:
                     events = network_watch.check(network_watch.connections(),
                                                  self.cfg.get("network_only_unsigned", True),
                                                  intel if self.cfg.get("network_threat_lists", True) else None,
-                                                 alerted_ips)
+                                                 alerted_ips, self.cfg.get("network_ignored_ips", []))
                     for ev in events:
                         self._network_alert(ev)
                 except Exception as e:
