@@ -11,7 +11,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.6.0** installée le 01/01/2027. **1.7.0** prête à publier (réseau, liens) |
+| Saint-Lambert | **1.7.0** installée le 01/01/2027. **1.8.0** prête à publier (rapport hebdomadaire, lien clé abuse.ch) |
+| Réseau | ✅ Validé sur le PC : 15 connexions lues (IPv4 et IPv6), **4 509 serveurs malveillants** dans les listes (ThreatFox 4 508, Feodo 1). URLhaus répond avec la clé abuse.ch. Le DNS chiffré vers DNS4EU (86.54.11.1:443) est bien visible |
 | Logiciels (winget) | Lecture validée sur le PC : les 10 mises à jour affichées par `winget upgrade` sont toutes reconnues (01/01/2027) |
 | Bilan de sécurité | ✅ **11 sur 11** points au vert (01/01/2027) : Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, chiffrement du disque, SmartScreen, DNS4EU |
 | DNS4EU | ✅ Actif sur le PC (Wi-Fi et Ethernet) ; DNS d'origine sauvegardés |
@@ -24,6 +25,16 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ## Historique des versions
 
+### 1.8.0 — 01/01/2027
+- **Rapport hebdomadaire** : chaque lundi à 9 h (ou au premier démarrage qui suit si le PC était éteint), une page HTML résume la semaine et s'ouvre dans le navigateur.
+  - Contenu : bandeau (semaine calme ou agitée), chiffres clés, **« À faire »**, bilan de sécurité (et son point le plus bas de la semaine), alertes, fichiers analysés, clés USB, nouveaux programmes connectés, logiciels mis à jour et à mettre à jour.
+  - Imprimable. Les données restent sur le PC (`%APPDATA%\SaintLambert\rapports-hebdo\`).
+  - « Générer maintenant » (page Saint-Lambert), menu de l'icône « Rapport de la semaine », et `saintlambert-cli report`.
+  - Nouveau journal des événements (alertes, bilans, clés USB, mises à jour, blocages), conservé 180 jours : les alertes traitées ne disparaissent plus de l'historique.
+- **Clé abuse.ch** : la carte explique à quoi sert la clé (MalwareBazaar, URLhaus, ThreatFox) et comment l'obtenir en 3 étapes, avec un bouton **« Obtenir une clé gratuite »** qui ouvre auth.abuse.ch. Si la clé manque, les pages Réseau et Navigation le signalent et renvoient vers ce bouton.
+- Réseau : adresses IPv6 entre crochets ; les services de Windows apparaissent par leur nom (« svchost.exe (système) »).
+- 37 tests automatiques.
+
 ### 1.7.0 — 01/01/2027
 - **Réseau** (nouvelle page) : les programmes qui se connectent à Internet, lus directement dans Windows toutes les 10 s, sans droits administrateur.
   - **Apprentissage** pendant 24 h : les programmes habituels sont notés sans alerte. Ensuite, un **nouveau programme non signé** qui se connecte déclenche une alerte (option : tout nouveau programme). Les composants de Windows ne sont jamais signalés.
@@ -34,6 +45,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - Changement chez abuse.ch (octobre 2026) : les exports de données demandent maintenant la clé Auth-Key. URLhaus et ThreatFox utilisent donc la clé déjà enregistrée pour MalwareBazaar.
 - Ligne de commande : `saintlambert-cli network` (`--refresh` pour télécharger les listes) et `saintlambert-cli link <adresse>`.
 - 34 tests automatiques.
+- Première construction refusée : le test réseau vérifiait la vraie signature de programmes imaginaires (introuvables sous Windows). Signature simulée dans le test, tag déplacé, construction réussie.
+- Corrigé en 1.8.0 : adresses IPv6 affichées entre crochets (`[2607:6bc0::10]:443`) ; les services de Windows apparaissent par leur nom (« svchost.exe (système) ») au lieu de « processus 2592 ».
 
 ### 1.6.0 — 01/01/2027
 - **Logiciels** (nouvelle page) : les mises à jour disponibles d'après **winget**, le gestionnaire de paquets de Windows. « Tout mettre à jour », « Mettre à jour la sélection » (installation silencieuse), « Ignorer ce logiciel ». Vérification automatique chaque jour, avec une notification quand de nouvelles mises à jour apparaissent.
@@ -158,5 +171,5 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - [x] Surveillance réseau : programme inconnu qui se connecte à Internet, serveurs malveillants connus (1.7.0)
 - [x] Analyse automatique des clés USB (1.6.0)
 - [x] Vérification des liens (URLhaus) (1.7.0)
-- [ ] Rapport hebdomadaire
+- [x] Rapport hebdomadaire (1.8.0)
 - [ ] Signature de l'exécutable (fin de l'avertissement SmartScreen)

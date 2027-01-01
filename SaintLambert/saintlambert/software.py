@@ -115,8 +115,15 @@ def list_upgrades(ignored: list[str] | None = None) -> list[Package]:
     return pkgs
 
 
-def upgrade(pkg_id: str) -> tuple[bool, str]:
+def upgrade(pkg_id: str, name: str = "") -> tuple[bool, str]:
     """Met à jour un logiciel (installation silencieuse). Retourne (réussi, message)."""
+    ok, msg = _upgrade(pkg_id)
+    from . import journal
+    journal.record("logiciel", name or pkg_id, id=pkg_id, ok=ok, message=msg)
+    return ok, msg
+
+
+def _upgrade(pkg_id: str) -> tuple[bool, str]:
     if DEMO:
         time.sleep(1)
         return True, "Mis à jour"

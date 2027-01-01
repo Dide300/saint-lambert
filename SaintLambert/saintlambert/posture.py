@@ -474,6 +474,10 @@ def save(report: Report) -> None:
     with FileLock("posture"):
         write_json(LAST_FILE, {"date": report.date, "windows": report.windows,
                                "checks": [c.to_dict() for c in report.checks]})
+    from . import journal
+    ok, total = report.score
+    journal.record("bilan", f"{ok}/{total}", ok=ok, total=total,
+                   issues={c.id: c.status for c in report.checks if c.status in (WARN, BAD)})
 
 
 def last_report() -> Report | None:

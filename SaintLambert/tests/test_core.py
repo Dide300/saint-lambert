@@ -542,3 +542,61 @@ def test_urlhaus_link_check(monkeypatch):
     assert exact.status == "inconnu"                                              # téléchargements : lien exact seulement
     assert t.check_url("https://ok.example/", "").status == "désactivé"
     assert t.check_url("pas une adresse", "clé").status == "erreur"
+
+
+def test_network_display_names():
+    from saintlambert import network_watch as n
+    assert n.Conn(1, "", "2607:6bc0::10", 443).destination == "[2607:6bc0::10]:443"
+    assert n.Conn(1, "", "86.54.11.1", 443).destination == "86.54.11.1:443"
+    assert n.Conn(2592, "", "86.54.11.1", 443, image="svchost.exe").name == "svchost.exe (système)"
+    assert n.Conn(7, "", "1.1.1.1", 443).name == "processus 7"
+    assert n.Conn(8, r"C:\Program Files\Google\Chrome\Application\chrome.exe", "1.1.1.1", 443).name == "chrome.exe"
+
+
+# ---------------------------------------------------------------- 1.8 : rapport hebdomadaire
+def test_report_schedule():
+    from datetime import datetime
+    from saintlambert import report as r
+    mon_10 = datetime(2027, 1, 4, 10, 0)          # lundi 4 janvier, 10 h
+    assert r.last_slot(mon_10, 0, 9) == datetime(2027, 1, 4, 9, 0)
+    assert r.last_slot(datetime(2027, 1, 4, 8, 0), 0, 9) == datetime(2026, 12, 28, 9, 0)
+    assert r.last_slot(datetime(2027, 1, 7, 15, 0), 0, 9) == datetime(2027, 1, 4, 9, 0)   # jeudi
+    last_week = datetime(2026, 12, 28, 9, 5).timestamp()
+    assert r.due(mon_10, last_week)                                   # lundi : rapport dû
+    assert not r.due(mon_10, datetime(2027, 1, 4, 9, 30).timestamp())  # déjà fait ce lundi
+    assert r.due(datetime(2027, 1, 6, 18, 0), last_week)             # PC éteint lundi : rattrapé mercredi
+    assert not r.due(mon_10, None)                                    # première installation : on attend
+
+
+def test_weekly_report_content():
+    import time as _t
+    from saintlambert import alerts, journal, logs, report
+    from saintlambert import posture as p
+    journal.EVENTS_FILE.unlink(missing_ok=True)
+    logs.REPORTS_FILE.unlink(missing_ok=True)
+    now = _t.strftime("%Y-%m-%d %H:%M:%S")
+    logs.save_report({"path": r"C:\\Users\\Asus\\Downloads\\facture.pdf.exe", "date": now, "verdict": "malveillant",
+                      "findings": [{"source": "Heuristique", "severity": "élevée", "detail": "double extension"}]})
+    logs.save_report({"path": r"C:\\Users\\Asus\\Downloads\\photo.jpg", "date": now, "verdict": "propre", "findings": []})
+    alerts.clear()
+    alerts.add("file", "Fichier dangereux : facture.pdf.exe", "double extension", "k1",
+               {"path": "x", "verdict": "malveillant", "sha256": "", "findings": []})
+    journal.record("usb", "« CLE » (E:)", files=120, checked=3, problems=0, threats=[])
+    journal.record("logiciel", "7-Zip (24.08 → 24.09)", id="7zip.7zip", ok=True, message="Mis à jour")
+    p.save(p.evaluate(_good_raw()))
+    d = report.collect(_t.time() - 7 * 86400, _t.time() + 1)
+    assert d["analyses"]["total"] == 2 and d["analyses"]["malveillant"] == 1
+    assert len(d["alerts"]) == 1 and d["alerts"][0]["verdict"] == "malveillant"
+    assert len(d["usb"]) == 1 and d["posture"]["score"] == (12, 12)
+    assert report.headline(d)[0].startswith("Semaine agitée")
+    html_text = report.render_html(d)
+    for part in ("Bilan de sécurité : 12 / 12", "facture.pdf.exe", "Clés USB", "7-Zip", "Réseau"):
+        assert part in html_text, part
+    assert "<script" not in html_text
+    # Une semaine vide reste lisible
+    empty = report.collect(0, 1)
+    assert report.headline(empty)[0] in ("Semaine calme : rien à signaler", "Semaine calme, 0 point à regarder") \
+        or "Semaine calme" in report.headline(empty)[0]
+    path = report.generate(days=7)
+    assert path.exists() and path.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+    assert report.state()["last"] > 0

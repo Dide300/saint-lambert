@@ -40,10 +40,17 @@ class Conn:
     exe: str            # chemin complet (vide si illisible : processus système ou d'un autre compte)
     remote: str
     port: int
+    image: str = ""     # nom du programme quand le chemin complet est illisible (services de Windows…)
 
     @property
     def name(self) -> str:
-        return PureWindowsPath(self.exe).name if self.exe else f"processus {self.pid}"
+        if self.exe:
+            return PureWindowsPath(self.exe).name
+        return f"{self.image} (système)" if self.image else f"processus {self.pid}"
+
+    @property
+    def destination(self) -> str:
+        return f"[{self.remote}]:{self.port}" if ":" in self.remote else f"{self.remote}:{self.port}"
 
 
 @dataclass
@@ -89,6 +96,36 @@ def exe_of(pid: int) -> str:
                 k32.CloseHandle(h)
     _exe_cache[pid] = path
     return path
+
+
+def process_names() -> dict[int, str]:
+    """Numéro de processus → nom du programme, pour TOUS les processus (même ceux d'autres comptes)."""
+    if not IS_WINDOWS:
+        return {}
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)              # TH32CS_SNAPPROCESS
+    out = {}
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return out
+    try:
+        e = PROCESSENTRY32W()
+        e.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            out[int(e.th32ProcessID)] = e.szExeFile
+            ok = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    return out
 
 
 def _tcp_table(family: int) -> list[tuple[int, str, int]]:
@@ -143,6 +180,11 @@ def connections() -> list[Conn]:
             continue
         seen.add((pid, ip, port))
         out.append(Conn(pid, exe_of(pid), ip.split("%")[0], port))
+    if any(not c.exe for c in out):
+        names = process_names()
+        for c in out:
+            if not c.exe:
+                c.image = names.get(c.pid, "")
     return out
 
 
@@ -287,6 +329,8 @@ def block(exe: str) -> None:
         raise RuntimeError(bad[0].message or "Échec de la commande administrateur")
     _update(lambda d: d.setdefault("programs", {}).setdefault(exe.lower(), {"path": exe, "first": time.time()})
             .update(blocked=True))
+    from . import journal
+    journal.record("blocage", PureWindowsPath(exe).name, exe=exe)
 
 
 def unblock(exe: str) -> None:

@@ -14,7 +14,7 @@ import pystray
 from PIL import Image
 
 from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, software, updater
-from . import network_watch, threat_intel, usb_watch
+from . import journal, network_watch, report, threat_intel, usb_watch
 from .analyzer import Analyzer, Finding, Report
 from .icon_art import draw_shield
 from .paths import FROZEN, IS_WINDOWS, launch
@@ -76,6 +76,7 @@ class TrayApp:
             M("Analyser un dossier…", lambda: launch("scan-gui", "--folder")),
             M("Analyse rapide Defender", lambda: self._bg(self._quick_scan)),
             M("Vérifier un lien…", lambda: launch("settings", "--page", "network")),
+            M("Rapport de la semaine", lambda: self._bg(self._make_report)),
             pystray.Menu.SEPARATOR,
             M("Surveiller les téléchargements", self._toggle_watch, checked=lambda _: self.watcher.running),
             M("Mettre à jour les signatures", lambda: self._bg(self._update_signatures)),
@@ -213,6 +214,29 @@ class TrayApp:
             except Exception as e:
                 self.analyzer.log.exception("Surveillance caméra/micro : %s", e)
 
+    # ---------------------------------------------------------------- rapport hebdomadaire
+    def _report_loop(self):
+        if self._stop.wait(120):
+            return
+        if "last" not in report.state():
+            report.mark_generated()            # premier démarrage : premier rapport au prochain rendez-vous
+        while not self._stop.is_set():
+            if self.cfg.get("weekly_report", True):
+                try:
+                    from datetime import datetime
+                    if report.due(datetime.now(), report.state().get("last"),
+                                  int(self.cfg.get("report_weekday", 0)), int(self.cfg.get("report_hour", 9))):
+                        self._make_report(auto=True)
+                except Exception as e:
+                    self.analyzer.log.warning("Rapport hebdomadaire : %s", e)
+            if self._stop.wait(1800):
+                return
+
+    def _make_report(self, auto: bool = False):
+        path = report.generate(open_it=(not auto) or self.cfg.get("report_auto_open", True))
+        self.analyzer.log.info("Rapport hebdomadaire : %s", path)
+        self._notify("Rapport de la semaine", "Votre rapport est prêt." if auto else f"Rapport ouvert : {path.name}")
+
     # ---------------------------------------------------------------- réseau
     def _network_loop(self):
         if self._stop.wait(30):
@@ -248,13 +272,13 @@ class TrayApp:
                 "publisher": ev.publisher, "intel": ev.intel, "reason": ev.kind}
         if ev.kind == "bad_ip":
             title = f"{c.name} contacte un serveur malveillant connu"
-            msg = (f"{c.remote}:{c.port} — {ev.intel.get('malware', 'logiciel malveillant')} "
+            msg = (f"{c.destination} — {ev.intel.get('malware', 'logiciel malveillant')} "
                    f"(source : {ev.intel.get('source', 'abuse.ch')})\n{c.exe or 'programme inconnu'}")
             self.analyzer.log.warning("RÉSEAU : %s → %s:%s (%s)", c.exe or c.pid, c.remote, c.port, ev.intel)
         else:
             title = f"Nouveau programme connecté à Internet : {c.name}"
             sig = f"signé par {ev.publisher}" if ev.signed else "NON signé"
-            msg = f"{c.exe}\n{sig} — vers {c.remote}:{c.port}"
+            msg = f"{c.exe}\n{sig} — vers {c.destination}"
             self.analyzer.log.warning("Réseau : nouveau programme %s (%s) → %s:%s", c.exe, sig, c.remote, c.port)
         if alerts.add("network", title, msg, f"{ev.kind}|{c.exe.lower()}|{c.remote if ev.kind == 'bad_ip' else ''}", data):
             self._notify("Réseau", title)
@@ -307,6 +331,7 @@ class TrayApp:
         summary = (f"{name} : {res.files_seen} fichiers, {len(res.risky)} programme(s) ou script(s) vérifié(s)"
                    f"{' + Defender' if self.cfg.get('usb_defender_scan', True) else ''}{more}")
         self.analyzer.log.info("Clé USB analysée — %s — %s", summary, f"{problems} problème(s)" if problems else "rien à signaler")
+        journal.record("usb", name, files=res.files_seen, checked=len(res.risky), problems=problems, threats=threats)
         if problems:
             self._notify("Clé USB", f"{name} : {problems} élément(s) à vérifier" +
                          (f" — Defender : {', '.join(threats)}" if threats else ""))
@@ -456,7 +481,8 @@ class TrayApp:
             self.watcher.start()
         self._refresh()
         for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop,
-                       self._posture_loop, self._usb_loop, self._software_loop, self._network_loop):
+                       self._posture_loop, self._usb_loop, self._software_loop, self._network_loop,
+                       self._report_loop):
             threading.Thread(target=target, daemon=True).start()
         self.analyzer.log.info("%s démarré", APP_NAME)
         if self.n_alerts:

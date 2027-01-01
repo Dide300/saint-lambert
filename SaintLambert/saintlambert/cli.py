@@ -134,7 +134,7 @@ def cmd_network(a, cfg):
     for c in sorted(conns, key=lambda c: c.name.lower()):
         hit = threat_intel.lookup_ip(c.remote, intel)
         bad += bool(hit)
-        print(f"  {'[!!] ' if hit else '     '}{c.name:<28} {c.remote}:{c.port}" + (f"  <- {hit['malware']}" if hit else ""))
+        print(f"  {'[!!] ' if hit else '     '}{c.name:<30} {c.destination}" + (f"  <- {hit['malware']}" if hit else ""))
     return 1 if bad else 0
 
 
@@ -143,6 +143,13 @@ def cmd_link(a, cfg):
     v = threat_intel.check_url(a.url, cfg.get("malwarebazaar_auth_key", ""), use_cache=False)
     print(f"{v.status.upper()} : {v.detail}" + (f"\n{v.reference}" if v.reference else ""))
     return 1 if v.is_bad else 0
+
+
+def cmd_report(a, cfg):
+    from . import report
+    path = report.generate(days=a.days, open_it=not a.no_open)
+    print(f"Rapport : {path}")
+    return 0
 
 
 def setup_user(argv) -> int:
@@ -212,6 +219,11 @@ def main(argv=None) -> int:
     lk = sub.add_parser("link", help="vérifier un lien (URLhaus)")
     lk.add_argument("url")
     lk.set_defaults(fn=cmd_link, pause=False)
+
+    rp = sub.add_parser("report", help="rapport des derniers jours (HTML)")
+    rp.add_argument("--days", type=int, default=7)
+    rp.add_argument("--no-open", action="store_true", help="ne pas l'ouvrir dans le navigateur")
+    rp.set_defaults(fn=cmd_report, pause=False)
 
     a = ap.parse_args(argv)
     code = a.fn(a, config.load())

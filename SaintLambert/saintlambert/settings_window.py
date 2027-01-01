@@ -18,7 +18,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import APP_NAME, __version__, autostart, config, defender, logs, malwarebazaar, persistence, privacy, quarantine, updater
-from . import dns_protect, network_watch, posture, software, threat_intel
+from . import dns_protect, network_watch, posture, report, software, threat_intel
 from . import defender_control as dc
 from .paths import BUILTIN_RULES_DIR, DEFENDER_SCRIPT, FROZEN, IS_WINDOWS
 from . import widgets as W
@@ -27,6 +27,7 @@ from .widgets import (ACCENT, AMBER, BG, BORDER, CARD, GREEN, MUTED, OFF_GREY, R
                       setup_root)
 
 WINDOW_TITLE = f"{APP_NAME} — Réglages"
+ABUSE_AUTH_URL = "https://auth.abuse.ch/"
 LEVELS = [(dc.OFF, "Désactivé", OFF_GREY), (dc.AUDIT, "Audit", AMBER), (dc.ON, "Activé", GREEN)]
 LEVEL_NAME = {dc.OFF: "Désactivé", dc.AUDIT: "Audit", dc.ON: "Activé", 6: "Avertir"}
 VERDICT_COLORS = {"propre": GREEN, "suspect": AMBER, "malveillant": RED}
@@ -373,6 +374,22 @@ class SettingsApp:
                          "Par défaut, Saint-Lambert reste silencieux tant que rien n'est trouvé.")
         self._pack_card(c)
 
+        # --- Rapport hebdomadaire
+        c = Card(body, "Rapport hebdomadaire",
+                 "Chaque lundi à 9 h (ou au premier démarrage qui suit), une page résume la semaine : bilan de "
+                 "sécurité, alertes, fichiers analysés, clés USB, nouveaux programmes connectés, logiciels à mettre "
+                 "à jour, et ce qu'il reste à faire. Les données restent sur le PC.")
+        self._cfg_toggle(c, "weekly_report", "Rapport chaque semaine", "")
+        self._cfg_toggle(c, "report_auto_open", "L'ouvrir automatiquement",
+                         "Sinon, une simple notification ; le rapport reste dans le dossier des rapports.")
+        rb = tk.Frame(c, bg=CARD)
+        button(rb, "Générer maintenant (7 derniers jours)", self._report_now, "primary").pack(side="left")
+        button(rb, "Ouvrir le dossier des rapports", self._report_folder).pack(side="left", padx=6)
+        self.report_msg = tk.Label(rb, text="", font=font(9), bg=CARD, fg=MUTED)
+        self.report_msg.pack(side="left", padx=8)
+        c.add_widget(rb, pady=(4, 14))
+        self._pack_card(c)
+
         # --- Clés USB
         c = Card(body, "Clés USB et disques externes",
                  "Dès qu'une clé USB, une carte SD ou un disque externe est branché, Saint-Lambert le vérifie. "
@@ -387,9 +404,19 @@ class SettingsApp:
         self._pack_card(c)
 
         # --- MalwareBazaar
-        c = Card(body, "MalwareBazaar (abuse.ch)",
-                 "Base européenne de logiciels malveillants. Seule l'empreinte SHA-256 du fichier est envoyée, "
-                 "jamais le fichier lui-même.")
+        c = Card(body, "Clé abuse.ch (MalwareBazaar, URLhaus, ThreatFox)",
+                 "abuse.ch (Suisse) tient les bases européennes de logiciels malveillants, de liens piégés et de "
+                 "serveurs de pirates. La clé est gratuite. Sans elle, Saint-Lambert ne peut vérifier ni les "
+                 "empreintes de fichiers, ni les liens, ni les serveurs malveillants. Seules les empreintes et les "
+                 "liens sont envoyés, jamais vos fichiers.")
+        howto = tk.Frame(c, bg=CARD)
+        tk.Label(howto, text="Obtenir la clé : 1. connectez-vous (compte Google, GitHub, LinkedIn ou X)  "
+                             "2. « Optional: Auth-Key » → Generate  3. copiez-la ci-dessous.",
+                 font=font(9), bg=CARD, fg=TEXT, anchor="w", justify="left", wraplength=460).pack(side="left", fill="x",
+                                                                                           expand=True)
+        button(howto, "Obtenir une clé gratuite ↗", lambda: self._open_url(ABUSE_AUTH_URL), "primary").pack(
+            side="right", padx=(8, 0))
+        c.add_widget(howto, pady=(8, 4))
         self._cfg_toggle(c, "malwarebazaar_enabled", "Vérifier les empreintes en ligne", "")
         keyrow = tk.Frame(c, bg=CARD)
         tk.Label(keyrow, text="Clé Auth-Key", font=font(9, True), bg=CARD, fg=TEXT).pack(side="left")
@@ -404,8 +431,10 @@ class SettingsApp:
                                   highlightthickness=1, highlightbackground=BORDER, width=12)
         self.key_entry.pack(side="left", padx=8, fill="x", expand=True, ipady=3)
         c.add_widget(keyrow, pady=(0, 4))
-        self.key_status = tk.Label(c, text="Pas de clé ? Créez-en une gratuitement sur auth.abuse.ch",
-                                   font=font(9), bg=CARD, fg=MUTED, anchor="w")
+        has_key = bool(self.cfg.get("malwarebazaar_auth_key"))
+        self.key_status = tk.Label(c, text="Clé enregistrée. « Tester » vérifie qu'elle fonctionne." if has_key else
+                                   "Aucune clé : cliquez sur « Obtenir une clé gratuite », puis collez-la ici.",
+                                   font=font(9), bg=CARD, fg=MUTED if has_key else AMBER, anchor="w")
         c.add_widget(self.key_status, pady=(0, 12))
         self._pack_card(c)
 
@@ -478,6 +507,22 @@ class SettingsApp:
     def _save_key(self):
         self._save_cfg("malwarebazaar_auth_key", self.key_var.get().strip(), "clé MalwareBazaar")
         self.key_status.configure(text="Clé enregistrée.", fg=GREEN)
+
+    def _report_now(self):
+        self.report_msg.configure(text="Préparation…", fg=MUTED)
+
+        def done(path):
+            self.report_msg.configure(text=f"Ouvert : {path.name}", fg=GREEN)
+        self.run_bg(lambda: report.generate(open_it=True), done)
+
+    def _report_folder(self):
+        report.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        open_path(report.REPORTS_DIR)
+
+    @staticmethod
+    def _open_url(url: str):
+        import webbrowser
+        webbrowser.open(url)
 
     def _test_key(self):
         key = self.key_var.get().strip()
@@ -1292,6 +1337,8 @@ class SettingsApp:
             colors = {"malveillant": RED, "suspect": AMBER, "inconnu": GREEN}
             icons = {"malveillant": "✖  DANGEREUX : ", "suspect": "!  ", "inconnu": "✔  "}
             text = icons.get(v.status, "") + v.detail
+            if v.status == "désactivé":
+                text = "Il faut d'abord une clé abuse.ch gratuite : page Saint-Lambert → « Obtenir une clé gratuite »."
             if v.status == "inconnu":
                 text += "\nCe n'est pas une garantie : un lien très récent peut ne pas encore être connu."
             self.link_result.configure(text=text, fg=colors.get(v.status, RED))
@@ -1350,6 +1397,9 @@ class SettingsApp:
             else:
                 self.nw_head.configure(text="✔  Surveillance active", fg=GREEN)
             n_ip = len(intel.get("ips") or {})
+            if not config.load().get("malwarebazaar_auth_key"):
+                self.nw_head.configure(text="Clé abuse.ch manquante : liste ThreatFox indisponible (page Saint-Lambert "
+                                            "→ « Obtenir une clé gratuite »)", fg=AMBER)
             when = time.strftime("%d/%m %H:%M", time.localtime(intel["date"])) if intel.get("date") else "jamais"
             self.nw_sub.configure(text=f"{len(progs)} programme(s) connu(s) · {n_ip} serveur(s) malveillant(s) dans les "
                                        f"listes (mises à jour : {when})" + (f"\n{' · '.join(intel.get('notes', []))}"
@@ -1419,6 +1469,9 @@ class SettingsApp:
             for c in sorted(conns, key=lambda c: c.name.lower()):
                 bad = threat_intel.lookup_ip(c.remote, intel)
                 tree.insert("", "end", values=(c.name, c.remote, c.port, bad.get("malware", "OUI") if bad else ""))
+            tk.Label(win, text="« (système) » : service de Windows ou programme d'un autre compte, dont le chemin "
+                               "n'est pas lisible sans droits administrateur.", font=font(8), bg=CARD, fg=MUTED,
+                     anchor="w").pack(fill="x", padx=10, pady=(0, 8))
         self.run_bg(network_watch.connections, done)
 
     # ================================================================ logiciels obsolètes
@@ -1540,7 +1593,8 @@ class SettingsApp:
             results = {}
             for n, pid in enumerate(ids, 1):
                 self.q.put((lambda _r, p=pid, n=n: self._sw_state(p, f"en cours ({n}/{len(ids)})…"), None, None))
-                results[pid] = software.upgrade(pid)
+                pkg = self.sw_packages.get(pid)
+                results[pid] = software.upgrade(pid, f"{pkg.name} ({pkg.version} → {pkg.available})" if pkg else "")
                 ok, msg = results[pid]
                 self.q.put((lambda _r, p=pid, ok=ok, msg=msg: self._sw_state(p, "✔ mis à jour" if ok else f"✖ {msg}"),
                             None, None))
@@ -1831,7 +1885,8 @@ class SettingsApp:
                  "8. Bloque les sites dangereux avec DNS4EU (Union européenne).\n"
                  "9. Fait le bilan de sécurité de Windows et alerte si un réglage se dégrade.\n"
                  "10. Vérifie chaque clé USB branchée et signale les logiciels à mettre à jour.\n"
-                 "11. Surveille les programmes qui se connectent à Internet et vérifie les liens (URLhaus).\n\n"
+                 "11. Surveille les programmes qui se connectent à Internet et vérifie les liens (URLhaus).\n"
+                 "12. Résume chaque semaine ce qui s'est passé dans un rapport.\n\n"
                  "Pas de VPN, pas d'« optimiseur », pas de publicité.")
         c.add_widget(tk.Frame(c, bg=CARD, height=4))
         self._pack_card(c)

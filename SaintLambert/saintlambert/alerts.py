@@ -27,6 +27,15 @@ def add(kind: str, title: str, message: str, key: str, data: dict) -> bool:
         return False
     write_json(path, {"id": aid, "kind": kind, "title": title, "message": message, "key": key,
                       "date": time.strftime("%Y-%m-%d %H:%M:%S"), "data": data})
+    from . import journal
+    extra = {}
+    if kind == "file":
+        extra = {"verdict": data.get("verdict", ""), "path": data.get("path", "")}
+    elif kind == "network":
+        extra = {"reason": data.get("reason", ""), "exe": data.get("exe", ""), "signed": data.get("signed", False)}
+    elif kind == "posture":
+        extra = {"check": data.get("check", {}).get("id", ""), "status": data.get("check", {}).get("status", "")}
+    journal.record("alerte", title, alert_kind=kind, message=message[:300], **extra)
     return True
 
 

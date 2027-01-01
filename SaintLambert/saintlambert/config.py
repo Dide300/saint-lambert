@@ -62,6 +62,11 @@ DEFAULTS: dict = {
     "network_only_unsigned": True,     # … seulement s'il n'est pas signé numériquement
     "network_threat_lists": True,      # comparer les connexions aux serveurs malveillants connus (abuse.ch)
     "urlhaus_enabled": True,           # vérifier le lien d'origine des téléchargements (URLhaus)
+    # --- 1.8 : rapport hebdomadaire
+    "weekly_report": True,             # un rapport chaque semaine
+    "report_weekday": 0,               # 0 = lundi … 6 = dimanche
+    "report_hour": 9,
+    "report_auto_open": True,          # l'ouvrir dans le navigateur dès qu'il est prêt
 }
 
 

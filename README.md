@@ -67,7 +67,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 | Page | Contenu |
 |---|---|
 | **Bilan de sécurité** | 12 points de contrôle de Windows (Defender, mises à jour, logiciels à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
-| **Saint-Lambert** | Surveillance des téléchargements, quarantaine automatique, surveillance du démarrage, MalwareBazaar (clé + bouton Tester), règles YARA (dont YARA-Forge), démarrage avec Windows, menu Envoyer vers. Les changements sont **enregistrés immédiatement**. |
+| **Saint-Lambert** | Surveillance des téléchargements, rapport hebdomadaire, clé abuse.ch (bouton « Obtenir une clé gratuite »), quarantaine automatique, surveillance du démarrage, MalwareBazaar (clé + bouton Tester), règles YARA (dont YARA-Forge), démarrage avec Windows, menu Envoyer vers. Les changements sont **enregistrés immédiatement**. |
 | **Defender** | État de la protection, mise à jour des signatures, protection réseau, PUA, cloud renforcé, échantillons, notifications, anti-ransomware (Désactivé / Audit / Activé), autoriser une application, profil complet ou restauration |
 | **Règles ASR** | Les 16 règles, chacune réglable sur Désactivé / Audit / Activé, plus un bouton « Tout selon la recommandation » |
 | **Exclusions** | Dossiers et processus exclus, applications autorisées par l'anti-ransomware (lecture et modification) |
@@ -111,6 +111,14 @@ La première page des réglages vérifie les protections de Windows, **sans droi
 | DNS4EU | Navigation protégée active |
 
 La barre des tâches refait ce bilan **toutes les 6 heures**. Si un point correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre. Elle se ferme toute seule une fois le point corrigé.
+
+### Rapport hebdomadaire
+
+Chaque lundi à 9 h (ou au premier démarrage qui suit), Saint-Lambert ouvre une page qui résume la semaine : bilan de sécurité, alertes, fichiers analysés, clés USB, nouveaux programmes connectés, logiciels à mettre à jour, et surtout **ce qu'il reste à faire**. Les rapports sont rangés dans `%APPDATA%\SaintLambert\rapports-hebdo\`. Pour en obtenir un tout de suite : page Saint-Lambert → « Générer maintenant », ou menu de l'icône → « Rapport de la semaine ».
+
+### Clé abuse.ch (gratuite)
+
+Elle sert à MalwareBazaar (empreintes), URLhaus (liens) et ThreatFox (serveurs de pirates). Page Saint-Lambert → **« Obtenir une clé gratuite »** : connexion sur auth.abuse.ch (compte Google, GitHub, LinkedIn ou X), « Optional: Auth-Key » → Generate, puis collez la clé et cliquez sur « Tester ».
 
 ### Réseau et liens
 
@@ -172,6 +180,7 @@ saintlambert-cli posture          # bilan de sécurité
 saintlambert-cli software         # logiciels à mettre à jour
 saintlambert-cli network --refresh # connexions actuelles + listes de serveurs malveillants
 saintlambert-cli link https://…    # vérifier un lien (URLhaus)
+saintlambert-cli report           # rapport des 7 derniers jours
 ```
 
 Code de sortie de `scan` : 0 si tout est propre, 1 si au moins un élément est à vérifier.
