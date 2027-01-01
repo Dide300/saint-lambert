@@ -463,9 +463,11 @@ def test_network_public_ip_filter():
                                                "::1", "fe80::1%12", "224.0.0.251", "0.0.0.0", "::ffff:192.168.1.1"))
 
 
-def test_network_learning_and_alerts():
+def test_network_learning_and_alerts(monkeypatch):
     import time as _t
     from saintlambert import network_watch as n
+    # Signature simulée (sous Windows, la vraie vérification trouverait des fichiers inexistants)
+    monkeypatch.setattr(n, "signatures", lambda paths: {p: ("Temp" not in p, "Éditeur") for p in paths})
     n.BASELINE_FILE.unlink(missing_ok=True)
     intel = {"ips": {"185.220.101.7": {"malware": "AsyncRAT", "source": "ThreatFox"}}}
     firefox = n.Conn(1, r"C:\Program Files\Mozilla Firefox\firefox.exe", "151.101.1.140", 443)
@@ -476,7 +478,7 @@ def test_network_learning_and_alerts():
     assert {p["path"] for p in n.programs()} == {firefox.exe, bad.exe}
     # Fin de l'apprentissage
     n._update(lambda d: d.update(started=_t.time() - 25 * 3600))
-    unsigned = n.Conn(3, r"C:\Users\Asus\AppData\Local\Temp\new.exe", "8.8.4.4", 443)      # « Temp » : non signé ici
+    unsigned = n.Conn(3, r"C:\Users\Asus\AppData\Local\Temp\new.exe", "8.8.4.4", 443)      # « Temp » : non signé
     signed = n.Conn(4, r"C:\Program Files\Outil\outil.exe", "8.8.8.8", 443)
     windows = n.Conn(5, r"C:\Windows\System32\svchost.exe", "8.8.8.8", 443)
     ev = n.check([firefox, unsigned, signed, windows], only_unsigned=True)
