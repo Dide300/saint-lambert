@@ -436,6 +436,10 @@ def test_usb_inspection(tmp_path):
     from saintlambert import usb_watch as u
     root = tmp_path / "cle"
     (root / ".fichiers").mkdir(parents=True)                  # dossier caché (vers USB)
+    import os
+    if os.name == "nt":                                        # sous Windows, « caché » est un attribut du fichier
+        import ctypes
+        ctypes.windll.kernel32.SetFileAttributesW(str(root / ".fichiers"), 0x2)
     (root / ".fichiers" / "photo.jpg").write_bytes(b"\xff\xd8\xff")
     (root / "autorun.inf").write_text("[autorun]\nopen=setup.exe\n")
     (root / "Documents.lnk").write_bytes(b"L\x00\x00\x00" + "C:\\Windows\\System32\\cmd.exe /c start".encode("utf-16-le"))
