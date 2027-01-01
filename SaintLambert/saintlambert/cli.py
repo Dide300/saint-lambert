@@ -92,6 +92,21 @@ def cmd_config(a, cfg):
     return 0
 
 
+def cmd_posture(a, cfg):
+    from . import posture
+    raw = posture.read_raw()
+    if a.raw:
+        print(json.dumps(raw, indent=2, ensure_ascii=False))
+        return 0
+    rep = posture.evaluate(raw)
+    ok, total = rep.score
+    icons = {posture.OK: "[OK]", posture.WARN: "[!] ", posture.BAD: "[X] ", posture.UNKNOWN: "[?] "}
+    print(f"Bilan de sécurité : {ok} sur {total} points au vert ({rep.windows})\n")
+    for c in rep.checks:
+        print(f"{icons[c.status]} {c.title}\n      {c.detail}")
+    return 0 if ok == total else 1
+
+
 def setup_user(argv) -> int:
     """Réglages propres à l'utilisateur (appelé par l'installateur, sans droits élevés)."""
     from . import autostart
@@ -143,6 +158,10 @@ def main(argv=None) -> int:
     c = sub.add_parser("config", help="afficher la configuration (ou : réglages pour la fenêtre)")
     c.add_argument("--set-key", help="enregistrer la clé Auth-Key abuse.ch")
     c.set_defaults(fn=cmd_config, pause=False)
+
+    b = sub.add_parser("posture", help="bilan de sécurité de Windows")
+    b.add_argument("--raw", action="store_true", help="afficher les valeurs brutes lues")
+    b.set_defaults(fn=cmd_posture, pause=False)
 
     a = ap.parse_args(argv)
     code = a.fn(a, config.load())

@@ -297,3 +297,84 @@ def test_dns_steps_and_restore():
     rest = dict((lbl, c) for lbl, c in d.restore_steps([wifi, eth], backup))
     assert any("-InterfaceIndex 12 -ResetServerAddresses" in c for c in rest.values())          # box : automatique
     assert any("-InterfaceIndex 7 -ServerAddresses @('1.1.1.1', '1.0.0.1')" in c for c in rest.values())  # réglage manuel conservé
+
+
+# ---------------------------------------------------------------- 1.5 : bilan de sécurité
+def _good_raw():
+    return {
+        "edition": "Core", "product": "Windows 11 Famille", "display_version": "25H2", "build": "26200", "ubr": 7462,
+        "defender": {"mode": "Normal", "realtime": True, "tamper": True, "sig_age": 0},
+        "hvci_running": True, "hvci_enabled": 1, "lsa_ppl": 2, "firmware": 2, "secureboot": 1, "bitlocker": 1,
+        "firewall": [{"name": "Domain", "enabled": "True"}, {"name": "Private", "enabled": "True"},
+                     {"name": "Public", "enabled": "True"}],
+        "uac": {"lua": 1, "admin": 5, "user": 3, "secure": 1}, "user_is_admin": False, "smartscreen": "Warn",
+        "wu_last": "2026-12-20T10:00:00Z", "reboot_pending": False, "dns_mode": "protective",
+    }
+
+
+def test_posture_all_good():
+    from datetime import datetime, timezone
+    from saintlambert import posture as p
+    rep = p.evaluate(_good_raw(), datetime(2027, 1, 1, tzinfo=timezone.utc))
+    assert [c.id for c in rep.checks] == list(p.ORDER)
+    assert all(c.status == p.OK for c in rep.checks), [(c.id, c.status, c.detail) for c in rep.checks if c.status != p.OK]
+    assert rep.score == (11, 11)
+
+
+def test_posture_problems_detected():
+    from datetime import datetime, timezone
+    from saintlambert import posture as p
+    raw = _good_raw()
+    raw.update({"firewall": [{"name": "Public", "enabled": "False"}, {"name": "Private", "enabled": "True"}],
+                "uac": {"lua": 1, "admin": 0, "secure": 1}, "user_is_admin": True, "hvci_running": False,
+                "hvci_enabled": 0, "secureboot": 0, "bitlocker": 2, "smartscreen": "Off", "dns_mode": "box",
+                "wu_last": "2026-10-01T10:00:00Z", "lsa_ppl": None})
+    raw["defender"]["sig_age"] = 5
+    rep = p.evaluate(raw, datetime(2027, 1, 1, tzinfo=timezone.utc))
+    st = {c.id: c.status for c in rep.checks}
+    assert st == {"defender": p.WARN, "updates": p.BAD, "firewall": p.BAD, "uac": p.WARN, "account": p.WARN,
+                  "hvci": p.BAD, "lsa": p.WARN, "secureboot": p.BAD, "bitlocker": p.BAD, "smartscreen": p.BAD,
+                  "dns": p.WARN}
+    assert "public" in rep.get("firewall").detail and rep.get("firewall").action == "firewall"
+    assert rep.get("bitlocker").action == "open:ms-settings:deviceencryption"      # Windows Famille
+    assert rep.get("dns").action == "page:network"
+    raw["edition"] = "Professional"
+    assert "BitLocker" in p.evaluate(raw).get("bitlocker").action
+
+
+def test_posture_special_cases():
+    from datetime import datetime, timezone
+    from saintlambert import posture as p
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    raw = _good_raw()
+    raw.update({"reboot_pending": True, "bitlocker": 8, "hvci_running": False, "hvci_enabled": 1,
+                "firewall": [{"name": "Public", "enabled": "False"}], "fw_products": ["Pare-feu Windows", "ZoneAlarm"]})
+    rep = p.evaluate(raw, now)
+    assert rep.get("updates").status == p.WARN and "Redémarrage" in rep.get("updates").detail
+    assert rep.get("bitlocker").status == p.WARN            # chiffré mais pas activé (clé non protégée)
+    assert rep.get("hvci").status == p.WARN                 # activée, redémarrage requis
+    assert rep.get("firewall").status == p.OK               # pare-feu tiers déclaré
+    assert p.evaluate({"uac": {"lua": 0}}, now).get("uac").status == p.BAD
+    empty = p.evaluate({}, now)
+    assert empty.get("secureboot").status == p.UNKNOWN and empty.score[1] < 11   # inconnu : hors du score
+
+
+def test_posture_regressions_and_alert_closing():
+    from datetime import datetime, timezone
+    from saintlambert import alerts
+    from saintlambert import posture as p
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    before = p.evaluate(_good_raw(), now)
+    raw = _good_raw()
+    raw["firewall"] = [{"name": "Public", "enabled": "False"}]
+    raw["user_is_admin"] = True            # non surveillé : pas d'alerte
+    after = p.evaluate(raw, now)
+    assert [c.id for c in p.regressions(before, after)] == ["firewall"]
+    assert p.regressions(None, after) == []                # premier bilan : pas d'alerte en rafale
+    assert p.regressions(after, after) == []               # déjà signalé : pas de répétition
+    p.save(after)
+    assert p.last_report().get("firewall").status == p.BAD
+    alerts.clear()
+    alerts.add("posture", "Sécurité : Pare-feu", "coupé", "firewall|bad|1", {"check": after.get("firewall").to_dict()})
+    assert p.close_fixed_alerts(after) == 0 and alerts.count() == 1
+    assert p.close_fixed_alerts(before) == 1 and alerts.count() == 0

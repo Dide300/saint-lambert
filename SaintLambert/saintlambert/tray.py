@@ -13,7 +13,7 @@ from pathlib import Path
 import pystray
 from PIL import Image
 
-from . import APP_NAME, alerts, config, defender, persistence, privacy, quarantine, updater
+from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, updater
 from .analyzer import Analyzer, Report
 from .icon_art import draw_shield
 from .paths import FROZEN, IS_WINDOWS, launch
@@ -211,6 +211,31 @@ class TrayApp:
             except Exception as e:
                 self.analyzer.log.exception("Surveillance caméra/micro : %s", e)
 
+    # ---------------------------------------------------------------- bilan de sécurité
+    def _posture_loop(self):
+        if self._stop.wait(300):       # laisse Windows finir de démarrer
+            return
+        while not self._stop.is_set():
+            if self.cfg.get("posture_watch", True):
+                try:
+                    rep = posture.collect()
+                    if rep.checks:
+                        regs = posture.regressions(posture.last_report(), rep)
+                        posture.save(rep)
+                        posture.close_fixed_alerts(rep)   # points corrigés depuis : l'alerte se ferme toute seule
+                        for c in regs:
+                            self.analyzer.log.warning("Bilan de sécurité : %s — %s", c.title, c.detail)
+                            if alerts.add("posture", f"Sécurité : {c.title}", c.detail,
+                                          f"{c.id}|{c.status}|{int(rep.date)}", {"check": c.to_dict()}):
+                                self._notify("Bilan de sécurité", f"{c.title} : {posture.STATUS_LABEL[c.status].lower()}")
+                        if regs:
+                            self._open_alerts()
+                except Exception as e:
+                    self.analyzer.log.warning("Bilan de sécurité : %s", e)
+            hours = max(1, int(self.cfg.get("posture_interval_h", 6)))
+            if self._stop.wait(hours * 3600):
+                return
+
     # ---------------------------------------------------------------- mises à jour
     def _update_loop(self):
         if self._stop.wait(90):
@@ -306,7 +331,8 @@ class TrayApp:
         if self.cfg.get("watch_enabled"):
             self.watcher.start()
         self._refresh()
-        for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop):
+        for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop,
+                       self._posture_loop):
             threading.Thread(target=target, daemon=True).start()
         self.analyzer.log.info("%s démarré", APP_NAME)
         if self.n_alerts:

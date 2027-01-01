@@ -48,6 +48,9 @@ DEFAULTS: dict = {
     "privacy_watch": True,             # alerte quand un programme allume la caméra ou le micro
     "privacy_notify_all": False,       # prévenir aussi pour les programmes autorisés
     "privacy_allowed": [],             # « webcam|programme » / « microphone|programme » autorisés
+    # --- 1.5 : bilan de sécurité
+    "posture_watch": True,             # refaire le bilan toutes les 6 h et alerter si un point se dégrade
+    "posture_interval_h": 6,
 }
 
 

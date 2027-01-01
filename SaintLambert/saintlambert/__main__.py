@@ -30,7 +30,7 @@ def main(argv=None) -> int:
         return 0
     if cmd == "settings":
         from .settings_window import main as settings_main
-        settings_main()
+        settings_main(argv[1:])
         return 0
     if cmd == "alerts":
         from .alert_window import main as alerts_main

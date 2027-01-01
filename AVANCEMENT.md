@@ -5,13 +5,14 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ---
 
-## État actuel (28/12/2026)
+## État actuel (01/01/2027)
 
 | Élément | État |
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.3.4** installée (28/12, 17:49). **1.4.0** prête à publier (DNS4EU) |
+| Saint-Lambert | **1.4.0** installée. **1.5.0** prête à publier (bilan de sécurité) |
+| DNS4EU | ✅ Actif sur le PC (Wi-Fi et Ethernet) ; DNS d'origine sauvegardés |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
 | Règles YARA | ✅ 8 règles maison + **5 064 règles YARA-Forge** (version 20261227, 27 incompatibles écartées), stockées brouillées. Aucune nouvelle détection Defender (toujours 12, toutes anciennes) |
 | Mises à jour automatiques | Actives : dépôt `Dide300/saint-lambert`, vérification quotidienne |
@@ -20,6 +21,14 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.5.0 — 01/01/2027
+- **Bilan de sécurité** (nouvelle page, ouverte en premier dans les réglages) : 11 points de contrôle, lus **sans droits administrateur**, donc aussi depuis un compte standard.
+  - Defender (temps réel, protection contre les falsifications, âge des signatures), mises à jour Windows (dernière installation, redémarrage en attente, pause), pare-feu (3 profils), contrôle des comptes (UAC), type de compte utilisé, intégrité de la mémoire, protection LSA, démarrage sécurisé, chiffrement du disque (BitLocker ou chiffrement de l'appareil sur Windows Famille), SmartScreen, DNS4EU.
+  - Score « x sur y points au vert ». Chaque point à corriger a son bouton : page Windows concernée, mise à jour des signatures, ou correction directe (pare-feu, UAC) en une demande administrateur.
+- **Surveillance** : la barre des tâches refait le bilan toutes les 6 heures. Si un point qui était correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre avec « Corriger », « Ouvrir le bilan » et « Ignorer ». L'alerte se ferme toute seule quand le point est corrigé.
+- Ligne de commande : `saintlambert-cli posture` (et `--raw` pour les valeurs brutes).
+- 25 tests automatiques.
 
 ### 1.4.0 — 28/12/2026
 - **Navigation : DNS4EU** (nouvelle page). C'est le résolveur DNS financé par l'Union européenne : il refuse de donner l'adresse des sites malveillants et frauduleux. Trois choix : « Box », « DNS4EU », « DNS4EU + anti-pub ».
@@ -97,6 +106,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - **Toujours vérifier la version** : la première ligne de `build.ps1` affiche la version construite. Plusieurs fois, un ancien zip a été pris par erreur.
 - **PowerShell 5.1** abîme les guillemets imbriqués passés aux programmes externes : passer par une variable (`$u = gh api user | ConvertFrom-Json`).
 - **Avertissement GitHub « Node.js 20 is deprecated »** : corrigé en 1.4.0.
+- **Compte standard :** les boutons « administrateur » de Saint-Lambert et ses mises à jour demandent le mot de passe du compte administrateur. Un changement de type de compte ne s'applique qu'après une nouvelle ouverture de session.
 - **Les fichiers de règles YARA en clair sont pris pour des virus par Defender** : ne jamais les laisser en clair sur le disque (stockage brouillé depuis la 1.3.2).
 - **Claude peut lire les alertes et le journal sur le PC** (lecture seule, `%APPDATA%\SaintLambert`), et copier les nouvelles versions dans `C:\Antivirus-Saint-Lambert`.
 
@@ -106,18 +116,18 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 **Priorité 1 : les vrais trous**
 - [ ] Sauvegarde automatique vers OVHcloud Object Storage (versions conservées et verrouillage des objets : résiste aux ransomwares)
-- [ ] Compte Windows standard au quotidien, administrateur réservé aux installations
-- [ ] Gestionnaire de mots de passe (KeePassXC ou Proton Pass) + double authentification (e-mail, GitHub, OVH)
+- [x] Compte Windows standard au quotidien, administrateur réservé aux installations (31/12)
+- [ ] Sécurité des comptes (mots de passe, double authentification) : suivi dans le document privé du projet
 
 **Priorité 2 : à finir**
 - [x] Publier sur GitHub (fait le 28/12)
 - [x] Désactiver la webcam (fait le 28/12)
-- [x] DNS4EU dans Saint-Lambert (1.4.0) — reste à l'activer : Réglages → Navigation
+- [x] DNS4EU dans Saint-Lambert (1.4.0), activé sur le PC
 - [ ] DNS4EU sur la box (protège aussi téléphones et tablettes)
 - [x] Mettre à jour les actions GitHub (Node.js 24, 1.4.0)
 
 **Priorité 3 : nouveaux modules Saint-Lambert**
-- [ ] Bilan de sécurité (intégrité de la mémoire, BitLocker, Secure Boot, pare-feu, UAC, mises à jour Windows)
+- [x] Bilan de sécurité (1.5.0) : intégrité de la mémoire, LSA, BitLocker, Secure Boot, pare-feu, UAC, mises à jour Windows, SmartScreen, DNS4EU, avec alerte en cas de dégradation
 - [ ] Logiciels obsolètes (winget) avec mise à jour en un clic
 - [ ] Surveillance réseau : programme inconnu qui se connecte à Internet
 - [ ] Analyse automatique des clés USB

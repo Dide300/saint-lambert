@@ -66,6 +66,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 
 | Page | Contenu |
 |---|---|
+| **Bilan de sécurité** | 11 points de contrôle de Windows (Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
 | **Saint-Lambert** | Surveillance des téléchargements, quarantaine automatique, surveillance du démarrage, MalwareBazaar (clé + bouton Tester), règles YARA (dont YARA-Forge), démarrage avec Windows, menu Envoyer vers. Les changements sont **enregistrés immédiatement**. |
 | **Defender** | État de la protection, mise à jour des signatures, protection réseau, PUA, cloud renforcé, échantillons, notifications, anti-ransomware (Désactivé / Audit / Activé), autoriser une application, profil complet ou restauration |
 | **Règles ASR** | Les 16 règles, chacune réglable sur Désactivé / Audit / Activé, plus un bouton « Tout selon la recommandation » |
@@ -88,6 +89,25 @@ Quand un fichier dangereux arrive, ou qu'un programme s'ajoute au démarrage de 
 Rien n'est fait sans votre accord, sauf si vous activez la **quarantaine automatique**. Le bouclier reste rouge tant qu'une alerte attend. Les fichiers en quarantaine sont stockés brouillés dans `%APPDATA%\SaintLambert\quarantine` : ils ne peuvent ni s'ouvrir ni s'exécuter.
 
 **Surveillance du démarrage :** au premier passage, tout ce qui démarre déjà devient la référence. Ensuite, chaque **nouvel** ajout est signalé (toutes les 5 minutes), ainsi que toute modification d'une entrée Run ou Démarrage. Les services installés dans `C:\Windows`, les tâches Windows `\SoftLanding\` (astuces et centre de notifications) et les nettoyages automatiques d'Edge sont listés mais jamais signalés. Les identifiants `{GUID}` qui changent régulièrement dans les noms sont ignorés : un renouvellement n'est pas un ajout. S'il y a plusieurs alertes de démarrage, un bouton « Tout autoriser » permet de les accepter en une fois. La désactivation est **réversible** depuis la page Démarrage.
+
+### Bilan de sécurité
+
+La première page des réglages vérifie les protections de Windows, **sans droits administrateur** (compatible compte standard) :
+
+| Point | Ce qui est vérifié |
+|---|---|
+| Antivirus | Defender actif, temps réel, protection contre les falsifications, signatures de moins de 3 jours |
+| Mises à jour Windows | Dernière mise à jour installée (hors signatures Defender), redémarrage en attente, mises à jour en pause |
+| Pare-feu | Profils domaine, privé et public (un pare-feu tiers déclaré est accepté) |
+| Contrôle des comptes (UAC) | Activé, demande pour les administrateurs, bureau sécurisé |
+| Compte au quotidien | Compte standard plutôt qu'administrateur |
+| Intégrité de la mémoire / LSA | Isolation du noyau et protection des identifiants en mémoire |
+| Démarrage sécurisé | UEFI et Secure Boot actifs |
+| Chiffrement du disque | BitLocker, ou chiffrement de l'appareil sur Windows Famille (dont l'état « en attente d'activation ») |
+| SmartScreen | Vérification des programmes téléchargés inconnus |
+| DNS4EU | Navigation protégée active |
+
+La barre des tâches refait ce bilan **toutes les 6 heures**. Si un point correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre. Elle se ferme toute seule une fois le point corrigé.
 
 ### Caméra et micro
 
@@ -123,6 +143,7 @@ saintlambert-cli scan C:\Users\Serge\Downloads -v
 saintlambert-cli scan fichier.zip --no-defender --json
 saintlambert-cli hash setup.exe
 saintlambert-cli rules
+saintlambert-cli posture          # bilan de sécurité
 ```
 
 Code de sortie de `scan` : 0 si tout est propre, 1 si au moins un élément est à vérifier.

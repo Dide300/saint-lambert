@@ -12,9 +12,9 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from . import APP_NAME, alerts, config, persistence, privacy, quarantine
+from . import APP_NAME, alerts, config, persistence, posture, privacy, quarantine
 from . import widgets as W
-from .paths import IS_WINDOWS
+from .paths import IS_WINDOWS, launch
 from .widgets import AMBER, BG, BORDER, CARD, GREEN, MUTED, RED, TEXT, ScrollFrame, button, font, setup_root
 
 WINDOW_TITLE = f"{APP_NAME} — Alertes"
@@ -73,7 +73,8 @@ class AlertCenter:
 
     def _card(self, a: dict):
         is_file = a.get("kind") == "file"
-        color = RED if (is_file and a["data"].get("verdict") == "malveillant") or a.get("kind") == "privacy" else AMBER
+        color = RED if (is_file and a["data"].get("verdict") == "malveillant") or a.get("kind") == "privacy" \
+            or (a.get("kind") == "posture" and a["data"].get("check", {}).get("status") == posture.BAD) else AMBER
         card = tk.Frame(self.sf.inner, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="x", padx=8, pady=6)
         tk.Frame(card, bg=color, width=W.px(5)).pack(side="left", fill="y")
@@ -101,6 +102,14 @@ class AlertCenter:
                 bar2.pack(fill="x", pady=(6, 0), before=status)
                 button(bar2, "Fermer le programme", lambda: self._act(aid, status, self._stop_program, a)).pack(side="left")
                 button(bar2, "Détails", lambda: self._details(a)).pack(side="right")
+        elif a.get("kind") == "posture":
+            chk = a["data"].get("check", {})
+            action = chk.get("action", "")
+            if action and not action.startswith("page:"):
+                button(bar, chk.get("action_label") or "Corriger",
+                       lambda: self._act(aid, status, self._posture_fix, a), "accent").pack(side="left")
+            button(bar, "Ouvrir le bilan", lambda: self._act(aid, status, self._posture_open, a)).pack(side="left", padx=6)
+            button(bar, "Ignorer", lambda: self._act(aid, status, lambda _a: ("Ignoré.", True), a)).pack(side="left")
         elif is_file:
             button(bar, "Mettre en quarantaine", lambda: self._act(aid, status, self._quarantine, a), "accent").pack(side="left")
             button(bar, "Autoriser ce fichier", lambda: self._act(aid, status, self._allow_file, a)).pack(side="left", padx=6)
@@ -111,7 +120,7 @@ class AlertCenter:
             else:
                 button(bar, "Désactiver", lambda: self._act(aid, status, self._disable, a), "accent").pack(side="left")
             button(bar, "Autoriser", lambda: self._act(aid, status, self._allow_entry, a)).pack(side="left", padx=6)
-        if not (a.get("kind") == "privacy" and a["data"].get("desktop")):
+        if not (a.get("kind") == "privacy" and a["data"].get("desktop")) and a.get("kind") != "posture":
             button(bar, "Détails", lambda: self._details(a)).pack(side="right")
 
     # ---------------------------------------------------------------- actions (exécutées en arrière-plan)
@@ -149,6 +158,18 @@ class AlertCenter:
         except queue.Empty:
             pass
         self.root.after(100, self._poll)
+
+    @staticmethod
+    def _posture_fix(a: dict) -> tuple[str, bool]:
+        action = a["data"]["check"]["action"]
+        msg = posture.fix(action)
+        return msg, not action.startswith("open:")
+
+    @staticmethod
+    def _posture_open(a: dict) -> tuple[str, bool]:
+        page = a["data"].get("check", {}).get("action", "")
+        launch("settings", "--page", page[5:] if page.startswith("page:") else "posture")
+        return "Bilan ouvert. L'alerte se fermera toute seule une fois le point corrigé.", False
 
     @staticmethod
     def _quarantine(a: dict) -> tuple[str, bool]:
@@ -229,6 +250,10 @@ class AlertCenter:
             lines = [f"Appareil : {'caméra' if d.get('device') == 'webcam' else 'micro'}", f"Programme : {d.get('name')}",
                      f"Emplacement : {d.get('app_id')}",
                      f"Allumé le : {time.strftime('%d/%m/%Y %H:%M:%S', time.localtime(d.get('start', 0)))}"]
+        elif a.get("kind") == "posture":
+            chk = d.get("check", {})
+            lines = [f"Point de contrôle : {chk.get('title')}", f"État : {posture.STATUS_LABEL.get(chk.get('status'), '')}",
+                     chk.get("detail", "")]
         elif a.get("kind") == "file":
             lines = [f"Fichier : {d.get('path')}", f"SHA-256 : {d.get('sha256') or '—'}"]
             if d.get("origin"):
