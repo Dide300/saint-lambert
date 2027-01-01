@@ -18,7 +18,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import APP_NAME, __version__, autostart, config, defender, logs, malwarebazaar, persistence, privacy, quarantine, updater
-from . import dns_protect, posture, software
+from . import dns_protect, network_watch, posture, software, threat_intel
 from . import defender_control as dc
 from .paths import BUILTIN_RULES_DIR, DEFENDER_SCRIPT, FROZEN, IS_WINDOWS
 from . import widgets as W
@@ -40,6 +40,7 @@ PAGES = [
     ("startup", "Démarrage"),
     ("privacy", "Caméra et micro"),
     ("network", "Navigation"),
+    ("netwatch", "Réseau"),
     ("software", "Logiciels"),
     ("quarantine", "Quarantaine"),
     ("history", "Historique"),
@@ -149,6 +150,8 @@ class SettingsApp:
             self.load_privacy()
         elif key == "network":
             self.load_network()
+        elif key == "netwatch":
+            self.load_netwatch()
         elif key == "software" and not self.sw_loaded:
             self.load_software(fresh=False)
         elif key == "posture" and not self.posture_loading:
@@ -1168,6 +1171,22 @@ class SettingsApp:
         c.add_widget(self.net_detail, pady=(0, 14))
         self._pack_card(c)
 
+        c = Card(body, "Vérifier un lien",
+                 "Collez un lien reçu par mail, SMS ou message avant de l'ouvrir : il est comparé à URLhaus "
+                 "(abuse.ch), la base des liens qui distribuent des logiciels malveillants. Seul le lien est envoyé.")
+        row = tk.Frame(c, bg=CARD)
+        self.link_entry = tk.Entry(row, font=font(10), relief="flat", highlightthickness=1,
+                                   highlightbackground=BORDER, highlightcolor=ACCENT)
+        self.link_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.link_entry.bind("<Return>", lambda e: self._link_check())
+        button(row, "Vérifier", self._link_check, "primary").pack(side="left", padx=(8, 0))
+        c.add_widget(row, pady=(8, 4))
+        self.link_result = tk.Label(c, text="", font=font(10, True), bg=CARD, fg=MUTED, anchor="w", justify="left",
+                                    wraplength=640)
+        c.add_widget(self.link_result, pady=(2, 14))
+        c.bind("<Configure>", lambda e: self.link_result.configure(wraplength=max(300, e.width - 40)), add="+")
+        self._pack_card(c)
+
         c = Card(body, "Serveur DNS de ce PC",
                  "S'applique au Wi-Fi et à l'Ethernet (IPv4 et IPv6). Docker, WSL et les VPN ne sont pas touchés. "
                  "La configuration d'origine est sauvegardée : « Box » la rétablit.")
@@ -1261,6 +1280,146 @@ class SettingsApp:
         self.run_bg(dns_protect.test_resolution,
                     lambda ok: self.net_msg.configure(text="Internet répond normalement." if ok
                                                       else "Aucune réponse DNS !", fg=GREEN if ok else RED))
+
+    # ================================================================ vérification de liens
+    def _link_check(self):
+        url = self.link_entry.get().strip()
+        if not url:
+            return
+        self.link_result.configure(text="Vérification…", fg=MUTED)
+
+        def done(v):
+            colors = {"malveillant": RED, "suspect": AMBER, "inconnu": GREEN}
+            icons = {"malveillant": "✖  DANGEREUX : ", "suspect": "!  ", "inconnu": "✔  "}
+            text = icons.get(v.status, "") + v.detail
+            if v.status == "inconnu":
+                text += "\nCe n'est pas une garantie : un lien très récent peut ne pas encore être connu."
+            self.link_result.configure(text=text, fg=colors.get(v.status, RED))
+        self.run_bg(lambda: threat_intel.check_url(url, config.load().get("malwarebazaar_auth_key", "")), done)
+
+    # ================================================================ surveillance réseau
+    def _page_netwatch(self):
+        outer, body = self._page("Réseau",
+                                 "Les programmes qui se connectent à Internet. Pendant les 24 premières heures, "
+                                 "Saint-Lambert apprend ceux que vous utilisez ; ensuite, il signale tout nouveau "
+                                 "programme, et toute connexion vers un serveur de pirates connu.")
+        c = Card(body)
+        self.nw_head = tk.Label(c, text="", font=font(12, True), bg=CARD, fg=MUTED, anchor="w")
+        c.add_widget(self.nw_head, pady=(14, 2))
+        self.nw_sub = tk.Label(c, text="", font=font(9), bg=CARD, fg=MUTED, anchor="w", justify="left")
+        c.add_widget(self.nw_sub, pady=(0, 14))
+        self._pack_card(c)
+
+        c = Card(body, "Surveillance")
+        self._cfg_toggle(c, "network_watch", "Surveiller les connexions",
+                         "Lecture toutes les 10 secondes, directement dans Windows (aucun droit particulier).")
+        self._cfg_toggle(c, "network_only_unsigned", "Seulement les programmes non signés",
+                         "Un programme signé par son éditeur est noté sans alerte. Désactivez pour être prévenu de "
+                         "chaque nouveau programme.")
+        self._cfg_toggle(c, "network_threat_lists", "Serveurs malveillants connus",
+                         "Listes ThreatFox et Feodo Tracker (abuse.ch), mises à jour toutes les 6 h et comparées sur "
+                         "le PC : vos connexions ne sont envoyées nulle part.")
+        self._pack_card(c)
+
+        c = Card(body, "Programmes qui se connectent")
+        frame, self.nw_tree = self._tree(c, [("name", "Programme", 180, True), ("publisher", "Éditeur", 170, True),
+                                             ("state", "État", 110, False), ("first", "Vu le", 120, False)], height=10)
+        self.nw_tree.bind("<Double-1>", self._nw_detail)
+        c.add_widget(frame, pady=(8, 6))
+        bb = tk.Frame(c, bg=CARD)
+        button(bb, "Bloquer (administrateur)", self._nw_block, "danger").pack(side="left")
+        button(bb, "Débloquer", self._nw_unblock).pack(side="left", padx=6)
+        button(bb, "Oublier", self._nw_forget).pack(side="left")
+        button(bb, "Connexions actuelles", self._nw_live).pack(side="right")
+        c.add_widget(bb, pady=(0, 6))
+        self.nw_msg = tk.Label(c, text="", font=font(9), bg=CARD, fg=MUTED, anchor="w", justify="left")
+        c.add_widget(self.nw_msg, pady=(0, 12))
+        self._pack_card(c)
+        self.nw_rows: dict[str, dict] = {}
+        return outer
+
+    def load_netwatch(self):
+        def read():
+            return network_watch.load(), network_watch.programs(), threat_intel.load_ips()
+
+        def done(res):
+            base, progs, intel = res
+            if network_watch.learning(base):
+                left = max(0, int((float(base.get("started", 0)) + network_watch.LEARNING_HOURS * 3600 - time.time()) / 3600))
+                self.nw_head.configure(text=f"Apprentissage en cours (encore environ {left} h)", fg=AMBER)
+            else:
+                self.nw_head.configure(text="✔  Surveillance active", fg=GREEN)
+            n_ip = len(intel.get("ips") or {})
+            when = time.strftime("%d/%m %H:%M", time.localtime(intel["date"])) if intel.get("date") else "jamais"
+            self.nw_sub.configure(text=f"{len(progs)} programme(s) connu(s) · {n_ip} serveur(s) malveillant(s) dans les "
+                                       f"listes (mises à jour : {when})" + (f"\n{' · '.join(intel.get('notes', []))}"
+                                                                          if intel.get("notes") else ""))
+            self.nw_tree.delete(*self.nw_tree.get_children())
+            self.nw_rows = {}
+            for p in progs:
+                path = p.get("path", "")
+                state = "bloqué" if p.get("blocked") else "autorisé" if p.get("allowed") else \
+                    "signalé" if p.get("alerted") else "signé" if p.get("signed") else "connu"
+                iid = path.lower()
+                self.nw_rows[iid] = p
+                self.nw_tree.insert("", "end", iid=iid, values=(
+                    Path(path.replace("\\", "/")).name, p.get("publisher") or ("—" if not p.get("signed") else ""),
+                    state, time.strftime("%d/%m/%Y %H:%M", time.localtime(float(p.get("first", 0))))))
+        self.run_bg(read, done)
+
+    def _nw_selected(self) -> dict | None:
+        sel = self.nw_tree.selection()
+        if not sel or sel[0] not in self.nw_rows:
+            self.nw_msg.configure(text="Sélectionnez d'abord un programme.", fg=AMBER)
+            return None
+        return self.nw_rows[sel[0]]
+
+    def _nw_detail(self, _e=None):
+        p = self._nw_selected()
+        if p:
+            messagebox.showinfo(APP_NAME, f"Programme : {p.get('path')}\nÉditeur : {p.get('publisher') or '—'}\n"
+                                          f"Signature valide : {'oui' if p.get('signed') else 'non'}\n"
+                                          f"Première connexion vers : {p.get('remote', '—')}", parent=self.root)
+
+    def _nw_action(self, fn, ok_text: str):
+        p = self._nw_selected()
+        if not p:
+            return
+        self.nw_msg.configure(text="En cours…", fg=MUTED)
+
+        def done(_):
+            self.nw_msg.configure(text=ok_text, fg=GREEN)
+            self.load_netwatch()
+
+        def err(e):
+            from .defender_control import ElevationCancelled
+            self.nw_msg.configure(text="Demande administrateur refusée : rien n'a été modifié."
+                                  if isinstance(e, ElevationCancelled) else f"Échec : {e}", fg=RED)
+        self.run_bg(lambda: fn(p["path"]), done, err)
+
+    def _nw_block(self):
+        self._nw_action(network_watch.block, "Bloqué : ce programme ne peut plus se connecter à Internet.")
+
+    def _nw_unblock(self):
+        self._nw_action(network_watch.unblock, "Débloqué.")
+
+    def _nw_forget(self):
+        self._nw_action(network_watch.forget, "Oublié : il sera de nouveau examiné à sa prochaine connexion.")
+
+    def _nw_live(self):
+        def done(conns):
+            win = tk.Toplevel(self.root)
+            win.title(f"{APP_NAME} — connexions actuelles")
+            win.configure(bg=CARD)
+            win.geometry(f"{W.px(720)}x{W.px(420)}")
+            frame, tree = self._tree(win, [("name", "Programme", 200, True), ("remote", "Destination", 260, True),
+                                           ("port", "Port", 70, False), ("flag", "Liste noire", 120, False)], height=14)
+            frame.pack(fill="both", expand=True, padx=10, pady=10)
+            intel = threat_intel.load_ips()
+            for c in sorted(conns, key=lambda c: c.name.lower()):
+                bad = threat_intel.lookup_ip(c.remote, intel)
+                tree.insert("", "end", values=(c.name, c.remote, c.port, bad.get("malware", "OUI") if bad else ""))
+        self.run_bg(network_watch.connections, done)
 
     # ================================================================ logiciels obsolètes
     def _page_software(self):
@@ -1671,7 +1830,8 @@ class SettingsApp:
                  "7. Pilote Microsoft Defender, qui reste le moteur antivirus principal.\n"
                  "8. Bloque les sites dangereux avec DNS4EU (Union européenne).\n"
                  "9. Fait le bilan de sécurité de Windows et alerte si un réglage se dégrade.\n"
-                 "10. Vérifie chaque clé USB branchée et signale les logiciels à mettre à jour.\n\n"
+                 "10. Vérifie chaque clé USB branchée et signale les logiciels à mettre à jour.\n"
+                 "11. Surveille les programmes qui se connectent à Internet et vérifie les liens (URLhaus).\n\n"
                  "Pas de VPN, pas d'« optimiseur », pas de publicité.")
         c.add_widget(tk.Frame(c, bg=CARD, height=4))
         self._pack_card(c)

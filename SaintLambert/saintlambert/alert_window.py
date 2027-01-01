@@ -74,6 +74,7 @@ class AlertCenter:
     def _card(self, a: dict):
         is_file = a.get("kind") == "file"
         color = RED if (is_file and a["data"].get("verdict") == "malveillant") or a.get("kind") == "privacy" \
+            or (a.get("kind") == "network" and (a["data"].get("reason") == "bad_ip" or not a["data"].get("signed"))) \
             or (a.get("kind") == "posture" and a["data"].get("check", {}).get("status") == posture.BAD) else AMBER
         card = tk.Frame(self.sf.inner, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="x", padx=8, pady=6)
@@ -102,6 +103,18 @@ class AlertCenter:
                 bar2.pack(fill="x", pady=(6, 0), before=status)
                 button(bar2, "Fermer le programme", lambda: self._act(aid, status, self._stop_program, a)).pack(side="left")
                 button(bar2, "Détails", lambda: self._details(a)).pack(side="right")
+        elif a.get("kind") == "network":
+            d = a["data"]
+            if d.get("exe"):
+                button(bar, "Bloquer l'accès Internet", lambda: self._act(aid, status, self._net_block, a),
+                       "accent").pack(side="left")
+                button(bar, "Autoriser", lambda: self._act(aid, status, self._net_allow, a)).pack(side="left", padx=6)
+                bar2 = tk.Frame(body, bg=CARD)
+                bar2.pack(fill="x", pady=(6, 0), before=status)
+                button(bar2, "Fermer le programme", lambda: self._act(aid, status, self._net_stop, a)).pack(side="left")
+                button(bar2, "Détails", lambda: self._details(a)).pack(side="right")
+            else:
+                button(bar, "Ignorer", lambda: self._act(aid, status, lambda _a: ("Ignoré.", True), a)).pack(side="left")
         elif a.get("kind") == "posture":
             chk = a["data"].get("check", {})
             action = chk.get("action", "")
@@ -120,7 +133,7 @@ class AlertCenter:
             else:
                 button(bar, "Désactiver", lambda: self._act(aid, status, self._disable, a), "accent").pack(side="left")
             button(bar, "Autoriser", lambda: self._act(aid, status, self._allow_entry, a)).pack(side="left", padx=6)
-        if not (a.get("kind") == "privacy" and a["data"].get("desktop")) and a.get("kind") != "posture":
+        if not (a.get("kind") == "privacy" and a["data"].get("desktop")) and a.get("kind") not in ("posture", "network"):
             button(bar, "Détails", lambda: self._details(a)).pack(side="right")
 
     # ---------------------------------------------------------------- actions (exécutées en arrière-plan)
@@ -158,6 +171,23 @@ class AlertCenter:
         except queue.Empty:
             pass
         self.root.after(100, self._poll)
+
+    @staticmethod
+    def _net_block(a: dict) -> tuple[str, bool]:
+        from . import network_watch
+        network_watch.block(a["data"]["exe"])
+        return "Accès Internet bloqué par le pare-feu (Réglages → Réseau pour débloquer).", True
+
+    @staticmethod
+    def _net_allow(a: dict) -> tuple[str, bool]:
+        from . import network_watch
+        network_watch.allow(a["data"]["exe"])
+        return "Autorisé : ce programme ne sera plus signalé.", True
+
+    @staticmethod
+    def _net_stop(a: dict) -> tuple[str, bool]:
+        n = privacy.stop_program(a["data"]["exe"])
+        return (f"Programme fermé ({n} processus)." if n else "Le programme ne tourne plus (ou pas avec vos droits)."), False
 
     @staticmethod
     def _posture_fix(a: dict) -> tuple[str, bool]:
@@ -250,6 +280,11 @@ class AlertCenter:
             lines = [f"Appareil : {'caméra' if d.get('device') == 'webcam' else 'micro'}", f"Programme : {d.get('name')}",
                      f"Emplacement : {d.get('app_id')}",
                      f"Allumé le : {time.strftime('%d/%m/%Y %H:%M:%S', time.localtime(d.get('start', 0)))}"]
+        elif a.get("kind") == "network":
+            lines = [f"Programme : {d.get('exe') or 'inconnu'}", f"Destination : {d.get('remote')}:{d.get('port')}",
+                     f"Signature : {('valide — ' + d.get('publisher', '')) if d.get('signed') else 'aucune ou invalide'}"]
+            if d.get("intel"):
+                lines.append(f"Serveur connu : {d['intel'].get('malware')} (source : {d['intel'].get('source')})")
         elif a.get("kind") == "posture":
             chk = d.get("check", {})
             lines = [f"Point de contrôle : {chk.get('title')}", f"État : {posture.STATUS_LABEL.get(chk.get('status'), '')}",

@@ -73,7 +73,8 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 | **Exclusions** | Dossiers et processus exclus, applications autorisées par l'anti-ransomware (lecture et modification) |
 | **Démarrage** | Tout ce qui se lance avec Windows (registre Run, dossiers Démarrage, tâches planifiées, services, extensions de navigateur) ; désactiver / réactiver |
 | **Caméra et micro** | Qui les a utilisés et quand ; couper la caméra (périphérique désactivé) ou bloquer caméra et micro pour tous les programmes ; programmes autorisés |
-| **Navigation** | DNS4EU (Union européenne) : refuse les sites dangereux ; « Box », « DNS4EU » ou « DNS4EU + anti-pub », une demande administrateur, test automatique de la connexion |
+| **Navigation** | Vérifier un lien (URLhaus) ; DNS4EU (Union européenne) : refuse les sites dangereux ; « Box », « DNS4EU » ou « DNS4EU + anti-pub », une demande administrateur, test automatique de la connexion |
+| **Réseau** | Programmes qui se connectent à Internet (apprentissage 24 h, puis alerte pour tout nouveau programme non signé) ; serveurs malveillants connus (ThreatFox, Feodo Tracker) ; bloquer / débloquer via le pare-feu ; connexions actuelles |
 | **Logiciels** | Mises à jour disponibles d'après winget ; tout mettre à jour, mettre à jour la sélection, ignorer un logiciel ; vérification quotidienne |
 | **Quarantaine** | Fichiers isolés (restaurer, supprimer définitivement) et fichiers que vous avez autorisés |
 | **Historique** | Toutes les analyses, avec un filtre « alertes seulement » et le détail au double-clic |
@@ -111,6 +112,14 @@ La première page des réglages vérifie les protections de Windows, **sans droi
 
 La barre des tâches refait ce bilan **toutes les 6 heures**. Si un point correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre. Elle se ferme toute seule une fois le point corrigé.
 
+### Réseau et liens
+
+- **Surveillance des connexions :** toutes les 10 s, Saint-Lambert lit dans Windows quels programmes sont connectés à Internet. Après 24 h d'apprentissage, tout **nouveau programme non signé** qui se connecte déclenche une alerte, avec « Bloquer l'accès Internet » (pare-feu Windows), « Autoriser » ou « Fermer le programme ».
+- **Serveurs malveillants connus :** les adresses contactées sont comparées **sur le PC** aux listes ThreatFox et Feodo Tracker (abuse.ch), mises à jour toutes les 6 h. Aucune connexion n'est envoyée à l'extérieur.
+- **Vérifier un lien :** page Navigation ou menu de l'icône. Le lien est comparé à URLhaus. Le lien d'origine de chaque téléchargement est aussi vérifié automatiquement.
+
+URLhaus et ThreatFox utilisent la même clé Auth-Key abuse.ch que MalwareBazaar.
+
 ### Clés USB et disques externes
 
 Dès qu'une clé USB, une carte SD ou un disque externe est branché :
@@ -146,7 +155,7 @@ Menu : Réglages, analyser un fichier ou un dossier (dans une fenêtre de résul
 
 1. **Heuristiques :** double extension (`facture.pdf.exe`), caractère d'inversion d'écriture dans le nom, exécutable déguisé (en-tête `MZ` dans un `.jpg` ou un `.pdf`)
 2. **Origine :** URL de téléchargement lue dans le *Mark-of-the-Web*, enregistrée dans l'historique
-3. **MalwareBazaar :** recherche par SHA-256. Seule l'empreinte est envoyée, jamais le fichier. Les résultats sont gardés en cache, et les fichiers inconnus sont revérifiés après 24 h.
+3. **MalwareBazaar et URLhaus :** recherche par SHA-256, et vérification du lien de téléchargement. Seule l'empreinte est envoyée, jamais le fichier. Les résultats sont gardés en cache, et les fichiers inconnus sont revérifiés après 24 h.
 4. **YARA :** les règles livrées, plus vos règles personnelles (`%APPDATA%\SaintLambert\rules`)
 5. **Defender :** une analyse explicite lors des analyses manuelles
 
@@ -161,6 +170,8 @@ saintlambert-cli hash setup.exe
 saintlambert-cli rules
 saintlambert-cli posture          # bilan de sécurité
 saintlambert-cli software         # logiciels à mettre à jour
+saintlambert-cli network --refresh # connexions actuelles + listes de serveurs malveillants
+saintlambert-cli link https://…    # vérifier un lien (URLhaus)
 ```
 
 Code de sortie de `scan` : 0 si tout est propre, 1 si au moins un élément est à vérifier.

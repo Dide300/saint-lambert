@@ -123,6 +123,28 @@ def cmd_software(a, cfg):
     return 1
 
 
+def cmd_network(a, cfg):
+    from . import network_watch, threat_intel
+    if a.refresh:
+        print(threat_intel.refresh_ips(cfg.get("malwarebazaar_auth_key", "")))
+    intel = threat_intel.load_ips()
+    conns = network_watch.connections()
+    print(f"{len(conns)} connexion(s) vers Internet · {len(intel.get('ips') or {})} serveur(s) malveillant(s) dans les listes\n")
+    bad = 0
+    for c in sorted(conns, key=lambda c: c.name.lower()):
+        hit = threat_intel.lookup_ip(c.remote, intel)
+        bad += bool(hit)
+        print(f"  {'[!!] ' if hit else '     '}{c.name:<28} {c.remote}:{c.port}" + (f"  <- {hit['malware']}" if hit else ""))
+    return 1 if bad else 0
+
+
+def cmd_link(a, cfg):
+    from . import threat_intel
+    v = threat_intel.check_url(a.url, cfg.get("malwarebazaar_auth_key", ""), use_cache=False)
+    print(f"{v.status.upper()} : {v.detail}" + (f"\n{v.reference}" if v.reference else ""))
+    return 1 if v.is_bad else 0
+
+
 def setup_user(argv) -> int:
     """Réglages propres à l'utilisateur (appelé par l'installateur, sans droits élevés)."""
     from . import autostart
@@ -182,6 +204,14 @@ def main(argv=None) -> int:
     sw = sub.add_parser("software", help="logiciels à mettre à jour (winget)")
     sw.add_argument("--raw", action="store_true", help="afficher la sortie brute de winget")
     sw.set_defaults(fn=cmd_software, pause=False)
+
+    nw = sub.add_parser("network", help="connexions actuelles vers Internet")
+    nw.add_argument("--refresh", action="store_true", help="télécharger d'abord les listes de serveurs malveillants")
+    nw.set_defaults(fn=cmd_network, pause=False)
+
+    lk = sub.add_parser("link", help="vérifier un lien (URLhaus)")
+    lk.add_argument("url")
+    lk.set_defaults(fn=cmd_link, pause=False)
 
     a = ap.parse_args(argv)
     code = a.fn(a, config.load())

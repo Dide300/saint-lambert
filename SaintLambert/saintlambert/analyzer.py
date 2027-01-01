@@ -35,7 +35,7 @@ class Report:
     def verdict(self) -> str:
         if not self.findings:
             return "propre"
-        if any(f.source in ("Defender", "MalwareBazaar") or f.severity == "élevée" for f in self.findings):
+        if any(f.source in ("Defender", "MalwareBazaar", "URLhaus") or f.severity == "élevée" for f in self.findings):
             return "malveillant"
         return "suspect"
 
@@ -97,6 +97,14 @@ class Analyzer:
                 rep.findings.append(Finding("MalwareBazaar", "élevée", f"{label}{extra}, vu le {mb.first_seen}"))
             elif mb.status in ("erreur", "désactivé"):
                 rep.notes.append(f"MalwareBazaar {mb.status} : {mb.detail}")
+
+        if rep.origin.lower().startswith(("http://", "https://")) and self.cfg.get("urlhaus_enabled", True):
+            from . import threat_intel
+            v = threat_intel.check_url(rep.origin, self.cfg.get("malwarebazaar_auth_key", ""), host_fallback=False)
+            if v.is_bad:
+                rep.findings.append(Finding("URLhaus", "élevée", f"Téléchargé depuis un lien malveillant — {v.detail}"))
+            elif v.status == "erreur":
+                rep.notes.append(f"URLhaus : {v.detail}")
 
         if self.yara and self.yara.available:
             try:

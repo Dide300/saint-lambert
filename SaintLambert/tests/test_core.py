@@ -453,3 +453,90 @@ def test_usb_inspection(tmp_path):
     assert found["Vacances.lnk"][0] == "moyenne"                # raccourci + dossier caché
     assert {p.name for p in res.risky} == {"autorun.inf", "Documents.lnk", "Vacances.lnk", "setup.exe"}
     assert res.files_seen == 6 and not res.truncated
+
+
+# ---------------------------------------------------------------- 1.7 : réseau et liens
+def test_network_public_ip_filter():
+    from saintlambert import network_watch as n
+    assert n.is_public("151.101.1.140") and n.is_public("2a00:1450:4007:80e::200e")
+    assert not any(n.is_public(ip) for ip in ("127.0.0.1", "192.168.1.10", "10.0.0.5", "172.17.0.2",
+                                               "::1", "fe80::1%12", "224.0.0.251", "0.0.0.0", "::ffff:192.168.1.1"))
+
+
+def test_network_learning_and_alerts():
+    import time as _t
+    from saintlambert import network_watch as n
+    n.BASELINE_FILE.unlink(missing_ok=True)
+    intel = {"ips": {"185.220.101.7": {"malware": "AsyncRAT", "source": "ThreatFox"}}}
+    firefox = n.Conn(1, r"C:\Program Files\Mozilla Firefox\firefox.exe", "151.101.1.140", 443)
+    bad = n.Conn(2, r"C:\Users\Asus\AppData\Local\Temp\x.exe", "185.220.101.7", 8080)
+    # Apprentissage : rien n'est signalé… sauf le serveur malveillant connu
+    ev = n.check([firefox, bad], intel=intel, alerted_ips=set())
+    assert [e.kind for e in ev] == ["bad_ip"] and ev[0].intel["malware"] == "AsyncRAT"
+    assert {p["path"] for p in n.programs()} == {firefox.exe, bad.exe}
+    # Fin de l'apprentissage
+    n._update(lambda d: d.update(started=_t.time() - 25 * 3600))
+    unsigned = n.Conn(3, r"C:\Users\Asus\AppData\Local\Temp\new.exe", "8.8.4.4", 443)      # « Temp » : non signé ici
+    signed = n.Conn(4, r"C:\Program Files\Outil\outil.exe", "8.8.8.8", 443)
+    windows = n.Conn(5, r"C:\Windows\System32\svchost.exe", "8.8.8.8", 443)
+    ev = n.check([firefox, unsigned, signed, windows], only_unsigned=True)
+    assert [(e.kind, e.conn.exe) for e in ev] == [("new_program", unsigned.exe)]
+    assert n.check([unsigned], only_unsigned=True) == []                        # déjà signalé : pas de répétition
+    strict = n.Conn(6, r"C:\Program Files\Autre\autre.exe", "8.8.8.8", 443)
+    assert [e.conn.exe for e in n.check([strict], only_unsigned=False)] == [strict.exe]
+    assert n.decide("", {}, False, False, True) == "ignore"                     # processus système illisible
+
+
+def test_network_firewall_commands():
+    from saintlambert import network_watch as n
+    exe = r"C:\Users\Asus\AppData\Local\Temp\l'outil.exe"
+    (_, cmd), = n.block_steps(exe)
+    assert "New-NetFirewallRule" in cmd and "-Direction Outbound" in cmd and "-Action Block" in cmd
+    assert "'C:\\Users\\Asus\\AppData\\Local\\Temp\\l''outil.exe'" in cmd          # apostrophe échappée
+    (_, un), = n.unblock_steps(exe)
+    assert "Remove-NetFirewallRule" in un and n.rule_name(exe) in un.replace("''", "'")
+
+
+def test_threat_lists_parsing():
+    from saintlambert import threat_intel as t
+    feodo = "# commentaire\n162.243.103.246\n\n178.62.3.223\npas-une-ip\n"
+    assert set(t.parse_feodo(feodo)) == {"162.243.103.246", "178.62.3.223"}
+    tf = {"query_status": "ok", "data": [
+        {"ioc": "185.220.101.7:8080", "ioc_type": "ip:port", "malware_printable": "AsyncRAT", "confidence_level": 100},
+        {"ioc": "[2001:db8::1]:443", "ioc_type": "ip:port", "malware_printable": "Cobalt Strike", "confidence_level": 75},
+        {"ioc": "evil.example", "ioc_type": "domain", "confidence_level": 100},
+        {"ioc": "1.2.3.4:80", "ioc_type": "ip:port", "confidence_level": 10}]}
+    ips = t.parse_threatfox(tf)
+    assert set(ips) == {"185.220.101.7", "2001:db8::1"} and ips["185.220.101.7"]["malware"] == "AsyncRAT"
+    assert t.parse_threatfox({"query_status": "no_result", "data": "Your search did not yield any results"}) == {}
+
+
+def test_urlhaus_link_check(monkeypatch):
+    from saintlambert import threat_intel as t
+    t.URL_CACHE_FILE.unlink(missing_ok=True)
+    replies = {
+        "http://evil.example/payload.exe": {"query_status": "ok", "threat": "malware_download", "url_status": "online",
+                                            "tags": ["AgentTesla"], "urlhaus_reference": "https://urlhaus.abuse.ch/url/1/"},
+    }
+    calls = []
+
+    def fake_post(endpoint, data, key, timeout=15):
+        calls.append((endpoint, data))
+        if endpoint == t.URLHAUS_URL:
+            return replies.get(data["url"], {"query_status": "no_results"})
+        if data["host"] == "github.com":
+            return {"query_status": "ok", "url_count": "812",
+                    "urls": [{"url_status": "online"}, {"url_status": "offline"}]}
+        return {"query_status": "no_results"}
+    monkeypatch.setattr(t, "_post", fake_post)
+    v = t.check_url("http://evil.example/payload.exe", "clé")
+    assert v.is_bad and "AgentTesla" in v.detail and "en ligne" in v.detail
+    assert t.check_url("evil.example/payload.exe", "clé").is_bad                   # « http:// » ajouté
+    n = len(calls)
+    assert t.check_url("http://evil.example/payload.exe", "clé").is_bad and len(calls) == n     # cache
+    gh = t.check_url("https://github.com/quelquun/outil/releases/x.zip", "clé")
+    assert gh.status == "suspect" and not gh.is_bad                               # site partagé : prudence seulement
+    exact = t.check_url("https://github.com/quelquun/outil/releases/x.zip", "clé", host_fallback=False)
+    assert exact.status == "inconnu"                                              # téléchargements : lien exact seulement
+    assert t.check_url("https://ok.example/", "").status == "désactivé"
+    assert t.check_url("pas une adresse", "clé").status == "erreur"

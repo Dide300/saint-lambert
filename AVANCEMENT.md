@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.6.0** installée le 01/01/2027 |
+| Saint-Lambert | **1.6.0** installée le 01/01/2027. **1.7.0** prête à publier (réseau, liens) |
 | Logiciels (winget) | Lecture validée sur le PC : les 10 mises à jour affichées par `winget upgrade` sont toutes reconnues (01/01/2027) |
 | Bilan de sécurité | ✅ **11 sur 11** points au vert (01/01/2027) : Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, chiffrement du disque, SmartScreen, DNS4EU |
 | DNS4EU | ✅ Actif sur le PC (Wi-Fi et Ethernet) ; DNS d'origine sauvegardés |
@@ -23,6 +23,17 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.7.0 — 01/01/2027
+- **Réseau** (nouvelle page) : les programmes qui se connectent à Internet, lus directement dans Windows toutes les 10 s, sans droits administrateur.
+  - **Apprentissage** pendant 24 h : les programmes habituels sont notés sans alerte. Ensuite, un **nouveau programme non signé** qui se connecte déclenche une alerte (option : tout nouveau programme). Les composants de Windows ne sont jamais signalés.
+  - **Serveurs malveillants connus** : les connexions sont comparées, sur le PC, aux listes **ThreatFox** (serveurs de contrôle des 7 derniers jours, avec la clé abuse.ch) et **Feodo Tracker**, mises à jour toutes les 6 h. Une alerte est levée même pendant l'apprentissage.
+  - L'alerte propose « Bloquer l'accès Internet » (règle du pare-feu Windows, une demande administrateur), « Autoriser » et « Fermer le programme ». La page Réseau permet de bloquer, débloquer ou oublier un programme, et d'afficher les connexions actuelles.
+- **Vérifier un lien** (page Navigation, et menu de l'icône) : le lien est comparé à **URLhaus** (abuse.ch). Si le lien exact est inconnu, le site est aussi vérifié, avec une mise en garde pour les grandes plateformes (GitHub, Discord…) qui hébergent aussi des liens piégés.
+- **Téléchargements** : le lien d'origine de chaque fichier (Mark-of-the-Web) est vérifié auprès d'URLhaus. Seul le lien exact compte, pour éviter les fausses alertes sur les grandes plateformes.
+- Changement chez abuse.ch (octobre 2026) : les exports de données demandent maintenant la clé Auth-Key. URLhaus et ThreatFox utilisent donc la clé déjà enregistrée pour MalwareBazaar.
+- Ligne de commande : `saintlambert-cli network` (`--refresh` pour télécharger les listes) et `saintlambert-cli link <adresse>`.
+- 34 tests automatiques.
 
 ### 1.6.0 — 01/01/2027
 - **Logiciels** (nouvelle page) : les mises à jour disponibles d'après **winget**, le gestionnaire de paquets de Windows. « Tout mettre à jour », « Mettre à jour la sélection » (installation silencieuse), « Ignorer ce logiciel ». Vérification automatique chaque jour, avec une notification quand de nouvelles mises à jour apparaissent.
@@ -144,8 +155,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 **Priorité 3 : nouveaux modules Saint-Lambert**
 - [x] Bilan de sécurité (1.5.0) : intégrité de la mémoire, LSA, BitLocker, Secure Boot, pare-feu, UAC, mises à jour Windows, SmartScreen, DNS4EU, avec alerte en cas de dégradation
 - [x] Logiciels obsolètes (winget) avec mise à jour en un clic (1.6.0)
-- [ ] Surveillance réseau : programme inconnu qui se connecte à Internet
+- [x] Surveillance réseau : programme inconnu qui se connecte à Internet, serveurs malveillants connus (1.7.0)
 - [x] Analyse automatique des clés USB (1.6.0)
-- [ ] Vérification des liens (URLhaus)
+- [x] Vérification des liens (URLhaus) (1.7.0)
 - [ ] Rapport hebdomadaire
 - [ ] Signature de l'exécutable (fin de l'avertissement SmartScreen)

@@ -57,6 +57,11 @@ DEFAULTS: dict = {
     "usb_notify_clean": True,          # prévenir aussi quand la clé est saine
     "software_check": True,            # chercher chaque jour les logiciels à mettre à jour (winget)
     "software_ignored": [],            # identifiants winget à ne plus proposer
+    # --- 1.7 : réseau et liens
+    "network_watch": True,             # alerte quand un nouveau programme se connecte à Internet
+    "network_only_unsigned": True,     # … seulement s'il n'est pas signé numériquement
+    "network_threat_lists": True,      # comparer les connexions aux serveurs malveillants connus (abuse.ch)
+    "urlhaus_enabled": True,           # vérifier le lien d'origine des téléchargements (URLhaus)
 }
 
 

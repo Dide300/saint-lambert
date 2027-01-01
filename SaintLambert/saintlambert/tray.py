@@ -14,7 +14,7 @@ import pystray
 from PIL import Image
 
 from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, software, updater
-from . import usb_watch
+from . import network_watch, threat_intel, usb_watch
 from .analyzer import Analyzer, Finding, Report
 from .icon_art import draw_shield
 from .paths import FROZEN, IS_WINDOWS, launch
@@ -75,6 +75,7 @@ class TrayApp:
             M("Analyser un fichier…", lambda: launch("scan-gui")),
             M("Analyser un dossier…", lambda: launch("scan-gui", "--folder")),
             M("Analyse rapide Defender", lambda: self._bg(self._quick_scan)),
+            M("Vérifier un lien…", lambda: launch("settings", "--page", "network")),
             pystray.Menu.SEPARATOR,
             M("Surveiller les téléchargements", self._toggle_watch, checked=lambda _: self.watcher.running),
             M("Mettre à jour les signatures", lambda: self._bg(self._update_signatures)),
@@ -211,6 +212,53 @@ class TrayApp:
                 self._refresh()
             except Exception as e:
                 self.analyzer.log.exception("Surveillance caméra/micro : %s", e)
+
+    # ---------------------------------------------------------------- réseau
+    def _network_loop(self):
+        if self._stop.wait(30):
+            return
+        alerted_ips: set = set()
+        intel = threat_intel.load_ips()
+        last_refresh_try = 0.0
+        while not self._stop.is_set():
+            if self.cfg.get("network_threat_lists", True) and threat_intel.refresh_due() \
+                    and time.time() - last_refresh_try > 3600:
+                last_refresh_try = time.time()
+                try:
+                    self.analyzer.log.info(threat_intel.refresh_ips(self.cfg.get("malwarebazaar_auth_key", "")))
+                    intel = threat_intel.load_ips()
+                except Exception as e:
+                    self.analyzer.log.warning("Listes de serveurs malveillants : %s", e)
+            if self.cfg.get("network_watch", True):
+                try:
+                    events = network_watch.check(network_watch.connections(),
+                                                 self.cfg.get("network_only_unsigned", True),
+                                                 intel if self.cfg.get("network_threat_lists", True) else None,
+                                                 alerted_ips)
+                    for ev in events:
+                        self._network_alert(ev)
+                except Exception as e:
+                    self.analyzer.log.warning("Surveillance réseau : %s", e)
+            if self._stop.wait(10):
+                return
+
+    def _network_alert(self, ev: "network_watch.Event"):
+        c = ev.conn
+        data = {"exe": c.exe, "name": c.name, "remote": c.remote, "port": c.port, "signed": ev.signed,
+                "publisher": ev.publisher, "intel": ev.intel, "reason": ev.kind}
+        if ev.kind == "bad_ip":
+            title = f"{c.name} contacte un serveur malveillant connu"
+            msg = (f"{c.remote}:{c.port} — {ev.intel.get('malware', 'logiciel malveillant')} "
+                   f"(source : {ev.intel.get('source', 'abuse.ch')})\n{c.exe or 'programme inconnu'}")
+            self.analyzer.log.warning("RÉSEAU : %s → %s:%s (%s)", c.exe or c.pid, c.remote, c.port, ev.intel)
+        else:
+            title = f"Nouveau programme connecté à Internet : {c.name}"
+            sig = f"signé par {ev.publisher}" if ev.signed else "NON signé"
+            msg = f"{c.exe}\n{sig} — vers {c.remote}:{c.port}"
+            self.analyzer.log.warning("Réseau : nouveau programme %s (%s) → %s:%s", c.exe, sig, c.remote, c.port)
+        if alerts.add("network", title, msg, f"{ev.kind}|{c.exe.lower()}|{c.remote if ev.kind == 'bad_ip' else ''}", data):
+            self._notify("Réseau", title)
+            self._open_alerts()
 
     # ---------------------------------------------------------------- clés USB
     def _usb_loop(self):
@@ -408,7 +456,7 @@ class TrayApp:
             self.watcher.start()
         self._refresh()
         for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop,
-                       self._posture_loop, self._usb_loop, self._software_loop):
+                       self._posture_loop, self._usb_loop, self._software_loop, self._network_loop):
             threading.Thread(target=target, daemon=True).start()
         self.analyzer.log.info("%s démarré", APP_NAME)
         if self.n_alerts:
