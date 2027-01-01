@@ -66,7 +66,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 
 | Page | Contenu |
 |---|---|
-| **Bilan de sécurité** | 15 points de contrôle de Windows (Defender, mises à jour, logiciels à jour, pare-feu, accès à distance, verrouillage des comptes, connexion non détournée, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
+| **Bilan de sécurité** | 16 points de contrôle de Windows (Defender, mises à jour, logiciels à jour, pilotes et BIOS, pare-feu, accès à distance, verrouillage des comptes, connexion non détournée, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
 | **Saint-Lambert** | Surveillance des téléchargements, rapport hebdomadaire, clé abuse.ch (bouton « Obtenir une clé gratuite »), quarantaine automatique, surveillance du démarrage, MalwareBazaar (clé + bouton Tester), règles YARA (dont YARA-Forge), démarrage avec Windows, menu Envoyer vers. Les changements sont **enregistrés immédiatement**. |
 | **Defender** | État de la protection, mise à jour des signatures, protection réseau, PUA, cloud renforcé, échantillons, notifications, anti-ransomware (Désactivé / Audit / Activé), autoriser une application, profil complet ou restauration |
 | **Règles ASR** | Les 16 règles, chacune réglable sur Désactivé / Audit / Activé, plus un bouton « Tout selon la recommandation » |

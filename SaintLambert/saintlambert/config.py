@@ -68,6 +68,7 @@ DEFAULTS: dict = {
     "rmm_watch": True,                 # alerte quand un outil de prise en main à distance démarre
     "rmm_allowed": [],                 # outils autorisés (nom lisible, ex. « TeamViewer »)
     "defender_watch": True,            # exclusions ajoutées, protections coupées, détections de Defender
+    "drivers_ack": {},                 # versions confirmées « dernière version » (BIOS, pilotes graphiques)
     # --- 1.8 : rapport hebdomadaire
     "weekly_report": True,             # un rapport chaque semaine
     "report_weekday": 0,               # 0 = lundi … 6 = dimanche

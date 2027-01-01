@@ -312,6 +312,10 @@ def _good_raw():
         "software": {"count": 0, "names": []},
         "rdp_deny": 1, "ra_allow": 0, "listen": [{"port": 135, "name": "svchost"}], "lockout": "10",
         "hosts": [], "proxy": {"enable": 0, "server": "", "pac": ""}, "winhttp": "Direct access (no proxy server).",
+        "wu_drivers": [], "maker": "ASUSTeK COMPUTER INC.",
+        "gpus": [{"name": "Intel(R) UHD Graphics", "version": "31.0.101.2146", "vendor": "Intel Corporation",
+                  "date": "2026-11-20"}, {"name": "Microsoft Basic Display Adapter", "date": "2006-06-21"}],
+        "bios": {"version": "FX706LI.310", "date": "2025-06-15"},
     }
 
 
@@ -321,7 +325,7 @@ def test_posture_all_good():
     rep = p.evaluate(_good_raw(), datetime(2027, 1, 1, tzinfo=timezone.utc))
     assert [c.id for c in rep.checks] == list(p.ORDER)
     assert all(c.status == p.OK for c in rep.checks), [(c.id, c.status, c.detail) for c in rep.checks if c.status != p.OK]
-    assert rep.score == (15, 15)
+    assert rep.score == (16, 16)
 
 
 def test_posture_problems_detected():
@@ -338,7 +342,7 @@ def test_posture_problems_detected():
     st = {c.id: c.status for c in rep.checks}
     assert st == {"defender": p.WARN, "updates": p.BAD, "software": p.WARN, "firewall": p.BAD, "uac": p.WARN, "account": p.WARN,
                   "remote": p.OK, "lockout": p.OK, "hijack": p.OK, "hvci": p.BAD, "lsa": p.WARN, "secureboot": p.BAD, "bitlocker": p.BAD, "smartscreen": p.BAD,
-                  "dns": p.WARN}
+                  "dns": p.WARN, "drivers": p.OK}
     assert "public" in rep.get("firewall").detail and rep.get("firewall").action == "firewall"
     assert rep.get("bitlocker").action == "open:ms-settings:deviceencryption"      # Windows Famille
     assert rep.get("dns").action == "page:network"
@@ -361,7 +365,7 @@ def test_posture_special_cases():
     assert p.evaluate({"uac": {"lua": 0}}, now).get("uac").status == p.BAD
     empty = p.evaluate({}, now)
     assert empty.get("secureboot").status == p.UNKNOWN and empty.get("software").status == p.UNKNOWN
-    assert empty.score[1] < 15   # inconnu : hors du score
+    assert empty.score[1] < 16   # inconnu : hors du score
 
 
 def test_posture_regressions_and_alert_closing():
@@ -589,10 +593,10 @@ def test_weekly_report_content():
     d = report.collect(_t.time() - 7 * 86400, _t.time() + 1)
     assert d["analyses"]["total"] == 2 and d["analyses"]["malveillant"] == 1
     assert len(d["alerts"]) == 1 and d["alerts"][0]["verdict"] == "malveillant"
-    assert len(d["usb"]) == 1 and d["posture"]["score"] == (15, 15)
+    assert len(d["usb"]) == 1 and d["posture"]["score"] == (16, 16)
     assert report.headline(d)[0].startswith("Semaine agitée")
     html_text = report.render_html(d)
-    for part in ("Bilan de sécurité : 15 / 15", "facture.pdf.exe", "Clés USB", "7-Zip", "Réseau"):
+    for part in ("Bilan de sécurité : 16 / 16", "facture.pdf.exe", "Clés USB", "7-Zip", "Réseau"):
         assert part in html_text, part
     assert "<script" not in html_text
     # Une semaine vide reste lisible
@@ -612,10 +616,10 @@ def test_report_software_point_is_fresh():
     d = {"posture": {"score": rep.score, "issues": [c.to_dict() for c in rep.checks if c.status != p.OK]},
          "software_pending": [{"name": "B", "version": "1", "available": "2"}]}
     report._refresh_software_check(d)
-    assert d["posture"]["score"] == (14, 15) and "1 logiciel à mettre à jour" in d["posture"]["issues"][0]["detail"]
+    assert d["posture"]["score"] == (15, 16) and "1 logiciel à mettre à jour" in d["posture"]["issues"][0]["detail"]
     d["software_pending"] = []
     report._refresh_software_check(d)
-    assert d["posture"]["score"] == (15, 15) and d["posture"]["issues"] == []
+    assert d["posture"]["score"] == (16, 16) and d["posture"]["issues"] == []
 
 
 def test_network_trusts_own_install_dir(monkeypatch):
@@ -826,3 +830,39 @@ def test_history_trimmed():
     assert logs.trim_reports(keep=5) == 7
     lines = logs.REPORTS_FILE.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 5 and '"f11"' in lines[-1]
+
+
+def test_posture_drivers():
+    import json as _json
+    from datetime import datetime, timezone
+    from saintlambert import posture as p
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    raw = _good_raw()
+    ok = p.evaluate(raw, now).get("drivers")
+    assert ok.status == p.OK and "Intel UHD Graphics du 20/11/2026" in ok.detail and "Basic" not in ok.detail
+    # Pilotes proposés par Windows Update
+    raw["wu_drivers"] = ["Intel Corporation - Display - 31.0.101.2150"]
+    c = p.evaluate(raw, now).get("drivers")
+    assert c.status == p.WARN and c.action == "open:ms-settings:windowsupdate-optionalupdates" and not c.action2
+    # Pilote graphique de plus de 2 ans + BIOS de plus de 3 ans
+    raw["wu_drivers"] = []
+    raw["gpus"] = [{"name": "NVIDIA GeForce GTX 1650 Ti", "version": "27.21.14.5671", "vendor": "NVIDIA",
+                    "date": "2020-06-20"}]
+    raw["bios"] = {"version": "FX706LI.310", "date": "2022-06-15"}
+    c = p.evaluate(raw, now).get("drivers")
+    assert c.status == p.WARN and "6 ans" in c.detail and "BIOS FX706LI.310" in c.detail
+    assert "nvidia.com" in c.action and c.action2.startswith("ack:")
+    # « C'est la dernière version » : plus signalé tant que la version ne change pas
+    p.ack_drivers(_json.loads(c.action2[4:]))
+    from saintlambert import config
+    raw["drivers_ack"] = config.load()["drivers_ack"]
+    c = p.evaluate(raw, now).get("drivers")
+    assert c.status == p.OK and "dernière version confirmée" in c.detail, c.detail
+    raw["bios"] = {"version": "FX706LI.311", "date": "2022-06-15"}
+    assert p.evaluate(raw, now).get("drivers").status == p.WARN
+    # BIOS seul, fabricant inconnu : le seul bouton est « C'est la dernière version »
+    raw["maker"] = "Inconnu SA"; raw["drivers_ack"] = {}; raw["gpus"] = []
+    c = p.evaluate(raw, now).get("drivers")
+    assert c.action.startswith("ack:") and c.action_label == "C'est la dernière version"
+    # Rien de lisible : inconnu, hors du score
+    assert p._drivers({}, now).status == p.UNKNOWN

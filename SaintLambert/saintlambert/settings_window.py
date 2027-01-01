@@ -315,7 +315,10 @@ class SettingsApp:
             if ch.action and ch.status != posture.OK:
                 kind = "primary" if ch.status == posture.BAD else "normal"
                 button(r["act"], ch.action_label or "Corriger",
-                       lambda a=ch.action, cid=ch.id: self._posture_fix(cid, a), kind).pack()
+                       lambda a=ch.action, cid=ch.id: self._posture_fix(cid, a), kind).pack(fill="x")
+                if ch.action2:
+                    button(r["act"], ch.action2_label, lambda a=ch.action2, cid=ch.id: self._posture_fix(cid, a)
+                           ).pack(fill="x", pady=(4, 0))
 
     def _posture_fix(self, cid: str, action: str):
         if action.startswith("page:"):

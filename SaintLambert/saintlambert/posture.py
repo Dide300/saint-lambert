@@ -32,7 +32,7 @@ STATUS_LABEL = {OK: "Correct", WARN: "À améliorer", BAD: "À corriger", UNKNOW
 # Points surveillés par la barre des tâches : une dégradation crée une alerte.
 WATCHED = ("defender", "firewall", "uac", "hvci", "secureboot", "bitlocker", "smartscreen", "dns", "remote", "hijack")
 
-ORDER = ("defender", "updates", "software", "firewall", "uac", "account", "remote", "lockout", "hvci", "lsa",
+ORDER = ("defender", "updates", "software", "drivers", "firewall", "uac", "account", "remote", "lockout", "hvci", "lsa",
          "secureboot", "bitlocker", "smartscreen", "dns", "hijack")
 
 
@@ -44,6 +44,8 @@ class Check:
     detail: str
     action: str = ""          # identifiant pour fix() ; vide = rien à faire depuis Saint-Lambert
     action_label: str = ""
+    action2: str = ""         # second bouton facultatif (ex. « C'est la dernière version »)
+    action2_label: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -147,6 +149,19 @@ if ($hf) { $r.hotfix_last = $hf.InstalledOn.ToUniversalTime().ToString('o') }
 $r.reboot_pending = [bool](Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
 $r.wu_paused_until = RegV 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' 'PauseUpdatesExpiryTime'
 
+# Pilotes : proposés par Windows Update (dernière recherche faite par Windows, sans aller sur Internet),
+# pilotes graphiques, BIOS
+try {
+  $se = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $se.Online = $false
+  $r.wu_drivers = @($se.Search("IsInstalled=0 and Type='Driver' and IsHidden=0").Updates | ForEach-Object { [string]$_.Title })
+} catch {}
+$r.gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { @{ name = [string]$_.Name; version = [string]$_.DriverVersion;
+  vendor = [string]$_.AdapterCompatibility; date = $(if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { '' }) } })
+$b = Get-CimInstance Win32_BIOS
+if ($b) { $r.bios = @{ version = [string]$b.SMBIOSBIOSVersion; date = $(if ($b.ReleaseDate) { $b.ReleaseDate.ToString('yyyy-MM-dd') } else { '' }) } }
+$cs = Get-CimInstance Win32_ComputerSystem
+if ($cs) { $r.maker = [string]$cs.Manufacturer; $r.model = [string]$cs.Model }
+
 ConvertTo-Json -InputObject $r -Depth 4 -Compress
 """
 
@@ -163,6 +178,12 @@ DEMO_RAW = {
     "lockout": "10", "hosts": ["127.0.0.1 kubernetes.docker.internal"], "proxy": {"enable": 0, "server": "", "pac": ""},
     "winhttp": "Paramètres actuels du proxy WinHTTP : Accès direct (aucun serveur proxy).",
     "software": {"count": 3, "names": ["Mozilla Firefox", "7-Zip", "Docker Desktop"]},
+    "wu_drivers": [], "maker": "ASUSTeK COMPUTER INC.", "model": "TUF Gaming FX706LI_FX706LI",
+    "gpus": [{"name": "Intel(R) UHD Graphics", "version": "31.0.101.2146", "vendor": "Intel Corporation",
+              "date": "2026-11-20"},
+             {"name": "NVIDIA GeForce GTX 1650 Ti", "version": "32.0.16.1062", "vendor": "NVIDIA", "date": "2026-10-02"}],
+    "bios": {"version": "FX706LI.310", "date": "2022-06-15"},
+    "drivers_ack": {"bios": "FX706LI.310"},
 }
 
 
@@ -187,6 +208,11 @@ def read_raw(with_dns: bool = True) -> dict:
         last = software.load_last()
         if last is not None:
             raw["software"] = {"count": len(last[0]), "names": [k.name for k in last[0]][:5], "date": last[1]}
+    except Exception:
+        pass
+    try:
+        from . import config as _cfg
+        raw["drivers_ack"] = _cfg.load().get("drivers_ack") or {}
     except Exception:
         pass
     if with_dns:
@@ -286,6 +312,125 @@ def _software(raw: dict) -> Check:
     names = ", ".join(sw.get("names", [])[:3]) + ("…" if n > 3 else "")
     return Check("software", t, WARN, f"{n} logiciel{'s' if n > 1 else ''} à mettre à jour : {names}. Les failles "
                  "des logiciels non mis à jour sont la première porte d'entrée des attaques.", *act)
+
+
+GPU_MAX_DAYS = 730          # pilote graphique de plus de 2 ans
+BIOS_MAX_DAYS = 3 * 365     # BIOS de plus de 3 ans
+VIRTUAL_GPU = re.compile(r"microsoft basic|remote|virtual|parsec|displaylink|citrix|vmware|hyper-v|idd|spacedesk", re.I)
+GPU_SITES = (("nvidia", "https://www.nvidia.com/fr-fr/software/nvidia-app/", "Application NVIDIA"),
+             ("intel", "https://www.intel.com/content/www/us/en/support/detect.html", "Intel Driver & Support Assistant"),
+             ("amd", "https://www.amd.com/fr/support/download/drivers.html", "AMD Software"),
+             ("advanced micro", "https://www.amd.com/fr/support/download/drivers.html", "AMD Software"))
+BIOS_SITES = (("asus", "https://www.asus.com/fr/support/download-center/", "MyASUS / site ASUS"),
+              ("lenovo", "https://pcsupport.lenovo.com/", "Lenovo Vantage / site Lenovo"),
+              ("hewlett", "https://support.hp.com/be-fr/drivers", "HP Support Assistant"),
+              ("hp", "https://support.hp.com/be-fr/drivers", "HP Support Assistant"),
+              ("dell", "https://www.dell.com/support/home/fr-be", "Dell SupportAssist"),
+              ("acer", "https://www.acer.com/be-fr/support/drivers-and-manuals", "site Acer"),
+              ("micro-star", "https://www.msi.com/support/download", "MSI Center"),
+              ("msi", "https://www.msi.com/support/download", "MSI Center"),
+              ("gigabyte", "https://www.gigabyte.com/fr/Support", "site Gigabyte"),
+              ("microsoft", "ms-settings:windowsupdate", "Windows Update (Surface)"))
+
+
+def _site(name: str, table) -> tuple[str, str] | None:
+    n = (name or "").lower()
+    for key, url, label in table:
+        if re.search(rf"\b{re.escape(key)}", n):
+            return url, label
+    return None
+
+
+def _fmt_date(d: datetime) -> str:
+    return d.strftime("%d/%m/%Y")
+
+
+def _age(days: int) -> str:
+    return f"{days // 365} an{'s' if days >= 730 else ''}" if days >= 365 else f"{days // 30} mois"
+
+
+def _drivers(raw: dict, now: datetime) -> Check:
+    """Pilotes proposés par Windows Update, pilote graphique trop ancien, BIOS très ancien.
+    Saint-Lambert ne peut pas connaître la dernière version de chaque fabricant : il se fie à l'âge. Une version
+    confirmée « dernière version » par l'utilisateur n'est plus signalée (tant qu'elle ne change pas)."""
+    t = "Pilotes et BIOS"
+    if not any(k in raw for k in ("wu_drivers", "gpus", "bios")):
+        return Check("drivers", t, UNKNOWN, "Pilotes illisibles.")
+    ack = raw.get("drivers_ack") or {}
+    ack_gpu = ack.get("gpu") or {}
+    problems: list[str] = []
+    fine: list[str] = []
+    action = ("", "")
+    to_ack: dict = {}
+
+    pending = [x for x in raw.get("wu_drivers") or [] if x]
+    if pending:
+        names = ", ".join(pending[:2]) + ("…" if len(pending) > 2 else "")
+        problems.append(f"{len(pending)} pilote{'s' if len(pending) > 1 else ''} proposé{'s' if len(pending) > 1 else ''}"
+                        f" par Windows Update : {names}.")
+        action = ("open:ms-settings:windowsupdate-optionalupdates", "Ouvrir Windows Update")
+    elif "wu_drivers" in raw:
+        fine.append("aucun pilote en attente dans Windows Update")
+
+    for g in raw.get("gpus") or []:
+        name = str(g.get("name") or "").strip()
+        if not name or VIRTUAL_GPU.search(name):
+            continue
+        d = _parse_date(g.get("date"))
+        short = re.sub(r"\((R|TM)\)", "", name).strip()
+        if not d:
+            continue
+        days = _days_since(d, now)
+        if days > GPU_MAX_DAYS and ack_gpu.get(name) != g.get("version"):
+            problems.append(f"pilote graphique {short} du {_fmt_date(d)} ({_age(days)}) : les pilotes graphiques "
+                            "reçoivent régulièrement des correctifs de sécurité.")
+            site = _site(f"{g.get('vendor')} {name}", GPU_SITES)
+            if site and not action[0]:
+                action = ("open:" + site[0], site[1])
+            to_ack.setdefault("gpu", {})[name] = g.get("version")
+        else:
+            fine.append(f"{short} du {_fmt_date(d)}")
+
+    b = raw.get("bios") or {}
+    bd = _parse_date(b.get("date"))
+    if bd:
+        days = _days_since(bd, now)
+        ver = b.get("version") or "?"
+        if days > BIOS_MAX_DAYS and ack.get("bios") != b.get("version"):
+            problems.append(f"BIOS {ver} du {_fmt_date(bd)} ({_age(days)}) : vérifiez chez le fabricant s'il existe "
+                            "une version plus récente (elle corrige des failles du processeur).")
+            site = _site(raw.get("maker", ""), BIOS_SITES)
+            if site and not action[0]:
+                action = ("open:" + site[0], site[1])
+            to_ack["bios"] = b.get("version")
+        else:
+            fine.append(f"BIOS {ver}" + (" (dernière version confirmée)" if ack.get("bios") == b.get("version")
+                                          and days > BIOS_MAX_DAYS else f" du {_fmt_date(bd)}"))
+
+    if not problems:
+        txt = "; ".join(fine) or "rien à signaler"
+        return Check("drivers", t, OK, txt[0].upper() + txt[1:] + ".")
+    detail = " ".join(p[0].upper() + p[1:] for p in problems)
+    n_ack = len(to_ack.get("gpu") or {}) + (1 if to_ack.get("bios") else 0)
+    ack2 = ("ack:" + json.dumps(to_ack, ensure_ascii=False),
+            "Ce sont les dernières versions" if n_ack > 1 else "C'est la dernière version") if to_ack else ("", "")
+    if not action[0] and ack2[0]:
+        action, ack2 = ack2, ("", "")
+    return Check("drivers", t, WARN, detail, action[0], action[1], ack2[0], ack2[1])
+
+
+def ack_drivers(versions: dict) -> None:
+    """Retient les versions confirmées « dernière version » (BIOS, pilotes graphiques)."""
+    from . import config as _cfg
+
+    def upd(c):
+        a = dict(c.get("drivers_ack") or {})
+        if versions.get("bios"):
+            a["bios"] = versions["bios"]
+        if versions.get("gpu"):
+            a["gpu"] = {**(a.get("gpu") or {}), **versions["gpu"]}
+        c["drivers_ack"] = a
+    _cfg.update(upd)
 
 
 # Ports d'accès à distance qui ne devraient jamais écouter sur un PC personnel
@@ -527,7 +672,7 @@ def _dns(raw: dict) -> Check:
 
 def evaluate(raw: dict, now: datetime | None = None) -> Report:
     now = now or datetime.now(timezone.utc)
-    checks = [_defender(raw), _updates(raw, now), _software(raw), _firewall(raw), _uac(raw), _account(raw), _remote(raw),
+    checks = [_defender(raw), _updates(raw, now), _software(raw), _drivers(raw, now), _firewall(raw), _uac(raw), _account(raw), _remote(raw),
               _lockout(raw), _hvci(raw), _lsa(raw), _secureboot(raw), _bitlocker(raw), _smartscreen(raw), _dns(raw),
               _hijack(raw)]
     product = str(raw.get("product") or "")
@@ -584,6 +729,9 @@ def fix(action: str) -> str:
         if not DEMO:
             _open(action[5:])
         return "Page Windows ouverte : faites le réglage là, puis « Vérifier à nouveau »."
+    if action.startswith("ack:"):
+        ack_drivers(json.loads(action[4:]))
+        return "Noté : cette version ne sera plus signalée (sauf si elle change)."
     if action == "signatures":
         from . import defender
         r = defender.update_signatures()

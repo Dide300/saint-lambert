@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.9.1** publiée le 01/01/2027. **1.9.2** prête à publier (nettoyage après les mises à jour) |
+| Saint-Lambert | **1.9.2** installée le 01/01/2027. **1.9.3** prête à publier (point « Pilotes et BIOS » dans le bilan) |
 | Anti-intrusion | ✅ Journal de Defender lisible depuis le compte standard (repère posé à l'événement 4289). Bilan : **14/15** (01/01/2027, 19:31) : Assistance à distance désactivée ; reste seulement les logiciels à mettre à jour (reporté) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
@@ -27,6 +27,17 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.9.3 — 01/01/2027
+- **Bilan de sécurité : 16 points**, avec un nouveau point « Pilotes et BIOS » :
+  - pilotes proposés par Windows Update et pas encore installés (lecture de la dernière recherche faite par Windows, sans aller sur Internet) ;
+  - pilote graphique de plus de 2 ans (Intel, NVIDIA, AMD ; les cartes virtuelles sont ignorées) ;
+  - BIOS de plus de 3 ans.
+  - Saint-Lambert ne peut pas connaître la dernière version de chaque fabricant : il se fie à l'âge, et affiche un conseil (orange), jamais une alerte.
+  - Un bouton ouvre l'outil du fabricant (application NVIDIA, Intel Driver & Support Assistant, AMD Software, MyASUS, Lenovo, HP, Dell…).
+  - Un bouton « C'est la dernière version » retient la version : elle n'est plus signalée tant qu'elle ne change pas (utile quand le fabricant ne publie plus de BIOS, comme pour l'ASUS FX706LI et son BIOS 310).
+- Un point du bilan peut maintenant avoir deux boutons.
+- 51 tests automatiques.
 
 ### 1.9.2 — 01/01/2027
 - **Nettoyage après les mises à jour** (question de Serge : « sommes-nous certains de la suppression des résidus ? ». Réponse : non, pas complètement) :
@@ -235,7 +246,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 *Entretien*
 - [ ] Découper la fenêtre de réglages (près de 2 000 lignes dans un seul fichier) en un fichier par page.
-- [ ] Point « Pilotes » dans le bilan : pilotes en attente dans Windows Update, pilote graphique de plus de 2 ans, BIOS très ancien.
+- [x] ~~Point « Pilotes » dans le bilan~~ (fait en 1.9.3) : pilotes en attente dans Windows Update, pilote graphique de plus de 2 ans, BIOS très ancien.
 
 *Déconseillé* (contraire à l'esprit « sans artifices ») : moteur antivirus maison, VPN, « nettoyeur » ou « optimiseur ». Defender reste le moteur ; Saint-Lambert reste le compagnon léger qui surveille autour.
 
