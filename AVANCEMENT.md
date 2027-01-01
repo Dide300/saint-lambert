@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.9.0** installée le 01/01/2027 (publiée en deux temps : tests ✓, puis tag). **1.9.1** prête à publier (logiciels bloqués par l'anti-rançongiciel) |
+| Saint-Lambert | **1.9.1** publiée le 01/01/2027. **1.9.2** prête à publier (nettoyage après les mises à jour) |
 | Anti-intrusion | ✅ Journal de Defender lisible depuis le compte standard (repère posé à l'événement 4289). Bilan : **14/15** (01/01/2027, 19:31) : Assistance à distance désactivée ; reste seulement les logiciels à mettre à jour (reporté) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
@@ -27,6 +27,14 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 1.9.2 — 01/01/2027
+- **Nettoyage après les mises à jour** (question de Serge : « sommes-nous certains de la suppression des résidus ? ». Réponse : non, pas complètement) :
+  - L'installateur téléchargé à chaque mise à jour restait dans le dossier temporaire de Windows (`%TEMP%\SaintLambert-Setup-x.y.z.exe`), un de plus à chaque version. Saint-Lambert supprime désormais les anciens installateurs (et les fichiers de résultat administrateur restés après un plantage), au démarrage puis toutes les heures.
+  - Dans `C:\Program Files\Saint-Lambert`, les fichiers d'une ancienne version devenus inutiles pouvaient rester. L'installateur efface maintenant l'ancien dossier des bibliothèques (`_internal`) avant de copier la nouvelle version.
+  - À la désinstallation, le dossier de Program Files est entièrement supprimé. Les réglages et l'historique restent dans `%APPDATA%\SaintLambert`, volontairement.
+  - L'historique des analyses est limité aux 5 000 dernières, et les rapports hebdomadaires à un an.
+- 50 tests automatiques.
 
 ### 1.9.1 — 01/01/2027
 - **Logiciel bloqué par la protection anti-rançongiciel** (Autodesk Fusion, 01/01/2027) : Defender empêchait Fusion360.exe de modifier les dossiers protégés (Documents…). Ce n'est pas Saint-Lambert qui bloquait, mais la protection de Defender activée par le profil « Defender épuré » ; Saint-Lambert 1.9.0 affichait seulement une notification.

@@ -798,3 +798,31 @@ def test_cfa_block_and_pattern():
     fr = ("L'accès contrôlé aux dossiers a bloqué une modification.\n Chemin d'accès : C:\\Users\\Asus\\Documents\\x.txt\n"
           f" Nom du processus : {fusion}\n")
     assert d.interpret(d.Event(2, 1123, "", fr)).data["process"] == fusion
+
+
+def test_cleanup_old_installers(tmp_path):
+    import os
+    import time as _t
+    from saintlambert import updater
+    old = tmp_path / "SaintLambert-Setup-1.8.1.exe"
+    fresh = tmp_path / "SaintLambert-Setup-1.9.1.exe"
+    stale_json = tmp_path / "saintlambert-1234-1798000000.json"
+    other = tmp_path / "AutreProgramme-Setup.exe"
+    for p in (old, fresh, stale_json, other):
+        p.write_bytes(b"x")
+    past = _t.time() - 3600
+    for p in (old, stale_json, other):
+        os.utime(p, (past, past))
+    assert updater.cleanup_installers(temp_dir=str(tmp_path)) == 2
+    assert not old.exists() and not stale_json.exists()
+    assert fresh.exists() and other.exists()      # trop récent / pas à nous : on n'y touche pas
+
+
+def test_history_trimmed():
+    from saintlambert import logs
+    logs.REPORTS_FILE.unlink(missing_ok=True)
+    for i in range(12):
+        logs.save_report({"path": f"f{i}", "verdict": "propre"})
+    assert logs.trim_reports(keep=5) == 7
+    lines = logs.REPORTS_FILE.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 5 and '"f11"' in lines[-1]

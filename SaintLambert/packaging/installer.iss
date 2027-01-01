@@ -2,7 +2,7 @@
 ; Compilé par build.ps1 (ISCC.exe /DAppVersion=x.y.z installer.iss)
 
 #ifndef AppVersion
-  #define AppVersion "1.9.1"
+  #define AppVersion "1.9.2"
 #endif
 
 [Setup]
@@ -36,6 +36,16 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 Name: "autostart"; Description: "Démarrer Saint-Lambert avec Windows"
 Name: "sendto";    Description: "Ajouter « Saint-Lambert - analyser » au menu clic droit > Envoyer vers"
 Name: "defender";  Description: "Appliquer le profil « Defender épuré » (recommandé)"
+
+[InstallDelete]
+; Avant de copier la nouvelle version : on retire les bibliothèques de l'ancienne, pour qu'aucun fichier
+; devenu inutile (module supprimé, ancienne version de Python ou d'une bibliothèque) ne reste sur le disque.
+Type: filesandordirs; Name: "{app}\_internal"
+
+[UninstallDelete]
+; À la désinstallation : plus aucun fichier dans Program Files (vos réglages et votre historique restent
+; dans %APPDATA%\SaintLambert, à supprimer vous-même si vous le souhaitez).
+Type: filesandordirs; Name: "{app}"
 
 [Files]
 Source: "..\dist\SaintLambert\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -22,6 +22,18 @@ def setup() -> logging.Logger:
     return log
 
 
+def trim_reports(keep: int = 5000) -> int:
+    """Garde les `keep` analyses les plus récentes de l'historique. Retourne le nombre de lignes retirées."""
+    try:
+        lines = REPORTS_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    if len(lines) <= keep:
+        return 0
+    REPORTS_FILE.write_text("".join(l + "\n" for l in lines[-keep:]), encoding="utf-8")
+    return len(lines) - keep
+
+
 def save_report(report_dict: dict) -> None:
     APP_DIR.mkdir(parents=True, exist_ok=True)
     with REPORTS_FILE.open("a", encoding="utf-8") as f:

@@ -478,6 +478,12 @@ class TrayApp:
         if self._stop.wait(90):
             return
         while not self._stop.is_set():
+            try:
+                n = updater.cleanup_installers()
+                if n:
+                    self.analyzer.log.info("Nettoyage : %d ancien(s) installateur(s) supprimé(s) du dossier temporaire", n)
+            except Exception as e:
+                self.analyzer.log.warning("Nettoyage des installateurs : %s", e)
             if self.cfg.get("yara_enabled") and self.cfg.get("community_rules") and updater.rules_due():
                 try:
                     msg = updater.update_rules()

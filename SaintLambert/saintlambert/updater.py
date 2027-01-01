@@ -111,6 +111,25 @@ def download_installer(upd: AppUpdate, progress=None) -> Path:
     return dest
 
 
+def cleanup_installers(max_age_s: float = 600, temp_dir: str | None = None) -> int:
+    """Supprime les installateurs téléchargés lors des mises à jour précédentes (et les fichiers de résultat
+    administrateur restés après un plantage). Retourne le nombre de fichiers supprimés.
+    Un installateur encore en cours d'utilisation est verrouillé par Windows : il sera retiré au passage suivant."""
+    tmp = Path(temp_dir or tempfile.gettempdir())
+    now = time.time()
+    n = 0
+    for pattern in ("SaintLambert-Setup-*.exe", "saintlambert-*.json"):
+        for p in tmp.glob(pattern):
+            try:
+                if now - p.stat().st_mtime < max_age_s:
+                    continue            # tout juste téléchargé ou en cours d'utilisation
+                p.unlink()
+                n += 1
+            except OSError:
+                continue
+    return n
+
+
 def install(installer: Path) -> None:
     """Lance l'installateur en mode silencieux (demande administrateur)."""
     if not FROZEN:

@@ -322,8 +322,12 @@ def generate(days: int = 7, until: float | None = None, open_it: bool = False) -
     until = until or time.time()
     since = until - days * 86400
     journal.trim()
+    from . import logs
+    logs.trim_reports()
     d = collect(since, until)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    for old in sorted(REPORTS_DIR.glob("rapport-*.html"))[:-51]:      # un an de rapports suffit
+        old.unlink(missing_ok=True)
     path = REPORTS_DIR / f"rapport-{time.strftime('%Y-%m-%d', time.localtime(until))}.html"
     path.write_text(render_html(d), encoding="utf-8")
     mark_generated(until)
