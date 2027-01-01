@@ -11,7 +11,8 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.4.0** installée. **1.5.0** prête à publier (bilan de sécurité) |
+| Saint-Lambert | **1.5.0** installée le 01/01/2027. **1.6.0** prête à publier (logiciels, clés USB) |
+| Bilan de sécurité | ✅ **11 sur 11** points au vert (01/01/2027) : Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, chiffrement du disque, SmartScreen, DNS4EU |
 | DNS4EU | ✅ Actif sur le PC (Wi-Fi et Ethernet) ; DNS d'origine sauvegardés |
 | MalwareBazaar | Clé abuse.ch enregistrée et fonctionnelle |
 | Règles YARA | ✅ 8 règles maison + **5 064 règles YARA-Forge** (version 20261227, 27 incompatibles écartées), stockées brouillées. Aucune nouvelle détection Defender (toujours 12, toutes anciennes) |
@@ -22,6 +23,15 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 ## Historique des versions
 
+### 1.6.0 — 01/01/2027
+- **Logiciels** (nouvelle page) : les mises à jour disponibles d'après **winget**, le gestionnaire de paquets de Windows. « Tout mettre à jour », « Mettre à jour la sélection » (installation silencieuse), « Ignorer ce logiciel ». Vérification automatique chaque jour, avec une notification quand de nouvelles mises à jour apparaissent.
+  - winget tourne avec les droits de l'utilisateur. Si un installateur demande les droits administrateur, Windows affiche lui-même la demande. Ne pas lancer winget depuis le compte administrateur : les logiciels « par utilisateur » iraient dans le mauvais profil.
+  - Le bilan de sécurité gagne un **12e point** : « Logiciels à jour ».
+- **Clés USB et disques externes** : analyse automatique dès le branchement. Saint-Lambert recherche les pièges des virus USB (autorun.inf, raccourcis qui lancent cmd, PowerShell ou rundll32, dossiers cachés), vérifie les programmes et scripts comme les téléchargements (MalwareBazaar, YARA, heuristiques), puis lance une analyse Defender de toute la clé (option). Notification « rien à signaler » ou alertes avec quarantaine. Rien n'est lancé depuis la clé.
+- Ligne de commande : `saintlambert-cli software` (et `--raw` pour la sortie brute de winget).
+- Correction : Windows 11 apparaissait comme « Windows 10 » dans le bilan (le registre de Windows n'a jamais été mis à jour par Microsoft).
+- 29 tests automatiques.
+
 ### 1.5.0 — 01/01/2027
 - **Bilan de sécurité** (nouvelle page, ouverte en premier dans les réglages) : 11 points de contrôle, lus **sans droits administrateur**, donc aussi depuis un compte standard.
   - Defender (temps réel, protection contre les falsifications, âge des signatures), mises à jour Windows (dernière installation, redémarrage en attente, pause), pare-feu (3 profils), contrôle des comptes (UAC), type de compte utilisé, intégrité de la mémoire, protection LSA, démarrage sécurisé, chiffrement du disque (BitLocker ou chiffrement de l'appareil sur Windows Famille), SmartScreen, DNS4EU.
@@ -29,6 +39,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 - **Surveillance** : la barre des tâches refait le bilan toutes les 6 heures. Si un point qui était correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre avec « Corriger », « Ouvrir le bilan » et « Ignorer ». L'alerte se ferme toute seule quand le point est corrigé.
 - Ligne de commande : `saintlambert-cli posture` (et `--raw` pour les valeurs brutes).
 - 25 tests automatiques.
+- Confirmé sur le PC : 11 sur 11. Petit défaut d'affichage corrigé pour la version suivante : Windows 11 apparaissait comme « Windows 10 » (le registre de Windows n'a jamais été mis à jour par Microsoft).
 
 ### 1.4.0 — 28/12/2026
 - **Navigation : DNS4EU** (nouvelle page). C'est le résolveur DNS financé par l'Union européenne : il refuse de donner l'adresse des sites malveillants et frauduleux. Trois choix : « Box », « DNS4EU », « DNS4EU + anti-pub ».
@@ -128,9 +139,9 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 
 **Priorité 3 : nouveaux modules Saint-Lambert**
 - [x] Bilan de sécurité (1.5.0) : intégrité de la mémoire, LSA, BitLocker, Secure Boot, pare-feu, UAC, mises à jour Windows, SmartScreen, DNS4EU, avec alerte en cas de dégradation
-- [ ] Logiciels obsolètes (winget) avec mise à jour en un clic
+- [x] Logiciels obsolètes (winget) avec mise à jour en un clic (1.6.0)
 - [ ] Surveillance réseau : programme inconnu qui se connecte à Internet
-- [ ] Analyse automatique des clés USB
+- [x] Analyse automatique des clés USB (1.6.0)
 - [ ] Vérification des liens (URLhaus)
 - [ ] Rapport hebdomadaire
 - [ ] Signature de l'exécutable (fin de l'avertissement SmartScreen)

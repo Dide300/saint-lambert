@@ -309,6 +309,7 @@ def _good_raw():
                      {"name": "Public", "enabled": "True"}],
         "uac": {"lua": 1, "admin": 5, "user": 3, "secure": 1}, "user_is_admin": False, "smartscreen": "Warn",
         "wu_last": "2026-12-20T10:00:00Z", "reboot_pending": False, "dns_mode": "protective",
+        "software": {"count": 0, "names": []},
     }
 
 
@@ -318,7 +319,7 @@ def test_posture_all_good():
     rep = p.evaluate(_good_raw(), datetime(2027, 1, 1, tzinfo=timezone.utc))
     assert [c.id for c in rep.checks] == list(p.ORDER)
     assert all(c.status == p.OK for c in rep.checks), [(c.id, c.status, c.detail) for c in rep.checks if c.status != p.OK]
-    assert rep.score == (11, 11)
+    assert rep.score == (12, 12)
 
 
 def test_posture_problems_detected():
@@ -328,11 +329,12 @@ def test_posture_problems_detected():
     raw.update({"firewall": [{"name": "Public", "enabled": "False"}, {"name": "Private", "enabled": "True"}],
                 "uac": {"lua": 1, "admin": 0, "secure": 1}, "user_is_admin": True, "hvci_running": False,
                 "hvci_enabled": 0, "secureboot": 0, "bitlocker": 2, "smartscreen": "Off", "dns_mode": "box",
-                "wu_last": "2026-10-01T10:00:00Z", "lsa_ppl": None})
+                "wu_last": "2026-10-01T10:00:00Z", "lsa_ppl": None,
+                "software": {"count": 4, "names": ["A", "B", "C", "D"]}})
     raw["defender"]["sig_age"] = 5
     rep = p.evaluate(raw, datetime(2027, 1, 1, tzinfo=timezone.utc))
     st = {c.id: c.status for c in rep.checks}
-    assert st == {"defender": p.WARN, "updates": p.BAD, "firewall": p.BAD, "uac": p.WARN, "account": p.WARN,
+    assert st == {"defender": p.WARN, "updates": p.BAD, "software": p.WARN, "firewall": p.BAD, "uac": p.WARN, "account": p.WARN,
                   "hvci": p.BAD, "lsa": p.WARN, "secureboot": p.BAD, "bitlocker": p.BAD, "smartscreen": p.BAD,
                   "dns": p.WARN}
     assert "public" in rep.get("firewall").detail and rep.get("firewall").action == "firewall"
@@ -356,7 +358,8 @@ def test_posture_special_cases():
     assert rep.get("firewall").status == p.OK               # pare-feu tiers déclaré
     assert p.evaluate({"uac": {"lua": 0}}, now).get("uac").status == p.BAD
     empty = p.evaluate({}, now)
-    assert empty.get("secureboot").status == p.UNKNOWN and empty.score[1] < 11   # inconnu : hors du score
+    assert empty.get("secureboot").status == p.UNKNOWN and empty.get("software").status == p.UNKNOWN
+    assert empty.score[1] < 12   # inconnu : hors du score
 
 
 def test_posture_regressions_and_alert_closing():
@@ -378,3 +381,71 @@ def test_posture_regressions_and_alert_closing():
     alerts.add("posture", "Sécurité : Pare-feu", "coupé", "firewall|bad|1", {"check": after.get("firewall").to_dict()})
     assert p.close_fixed_alerts(after) == 0 and alerts.count() == 1
     assert p.close_fixed_alerts(before) == 1 and alerts.count() == 0
+
+
+def test_posture_windows11_name():
+    from saintlambert import posture as p
+    raw = _good_raw(); raw.update({"product": "Windows 10 Home", "build": "26300"})
+    assert p.evaluate(raw).windows == "Windows 11 Home 25H2"
+    raw["build"] = "19045"
+    assert p.evaluate(raw).windows.startswith("Windows 10")
+
+
+# ---------------------------------------------------------------- 1.6 : logiciels (winget) et clés USB
+WINGET_SAMPLE = (
+    "   - \r   \\ \r   | \r"
+    "Nom                          ID                           Version       Disponible    Source\n"
+    "--------------------------------------------------------------------------------------------\n"
+    "Mozilla Firefox (x64 fr)     Mozilla.Firefox.fr           133.0.3       134.0         winget\n"
+    "7-Zip 24.08 (x64)            7zip.7zip                    24.08         24.09         winget\n"
+    "Microsoft Visual C++ 2015-2… Microsoft.VCRedist.2015+.x64 14.38.33135.0 14.42.34433.0 winget\n"
+    "3 mises à niveau disponibles.\n"
+    "\n"
+    "Les packages suivants ont une mise à niveau disponible, mais nécessitent un ciblage explicite :\n"
+    "Nom           ID               Version   Disponible  Source\n"
+    "-----------------------------------------------------------\n"
+    "Discord       Discord.Discord  1.0.9170  1.0.9175    winget\n"
+)
+
+
+def test_winget_table_parsing():
+    from saintlambert import software as s
+    pkgs = s.parse_table(WINGET_SAMPLE)
+    assert [k.id for k in pkgs] == ["Mozilla.Firefox.fr", "7zip.7zip", "Microsoft.VCRedist.2015+.x64"]
+    assert pkgs[0].version == "133.0.3" and pkgs[0].available == "134.0" and pkgs[0].source == "winget"
+    assert pkgs[2].name.endswith("…") and not pkgs[2].truncated
+    assert s.parse_table("Aucune mise à niveau disponible.") == []
+    english = ("Name    Id          Version Available Source\n"
+               "--------------------------------------------\n"
+               "Git     Git.Git     2.46.0  2.47.1    winget\n"
+               "1 upgrades available.\n")
+    assert [(k.id, k.available) for k in s.parse_table(english)] == [("Git.Git", "2.47.1")]
+
+
+def test_usb_drive_watcher():
+    from saintlambert import usb_watch as u
+    w = u.DriveWatcher(initial={"C": 3, "D": 5})
+    assert w.poll({"C": 3, "D": 5}) == []
+    assert w.poll({"C": 3, "D": 5, "E": 2, "Z": 4}) == ["E"]        # clé USB oui, lecteur réseau non
+    assert w.poll({"C": 3, "D": 5, "E": 2}) == []                   # déjà signalée
+    assert w.poll({"C": 3, "D": 5}) == []                           # retirée…
+    assert w.poll({"C": 3, "D": 5, "E": 2, "F": 3}) == ["E", "F"]   # … rebranchée + disque USB
+
+
+def test_usb_inspection(tmp_path):
+    from saintlambert import usb_watch as u
+    root = tmp_path / "cle"
+    (root / ".fichiers").mkdir(parents=True)                  # dossier caché (vers USB)
+    (root / ".fichiers" / "photo.jpg").write_bytes(b"\xff\xd8\xff")
+    (root / "autorun.inf").write_text("[autorun]\nopen=setup.exe\n")
+    (root / "Documents.lnk").write_bytes(b"L\x00\x00\x00" + "C:\\Windows\\System32\\cmd.exe /c start".encode("utf-16-le"))
+    (root / "Vacances.lnk").write_bytes(b"L\x00\x00\x00" + "D:\\Vacances".encode("utf-16-le"))
+    (root / "setup.exe").write_bytes(b"MZ" + b"\x00" * 100)
+    (root / "notes.txt").write_text("rien")
+    res = u.inspect(root)
+    found = {p.split("/")[-1].split("\\")[-1]: (sev, msg) for p, sev, msg in res.findings}
+    assert found["autorun.inf"][0] == "élevée"
+    assert found["Documents.lnk"][0] == "élevée" and "cmd.exe" in found["Documents.lnk"][1]
+    assert found["Vacances.lnk"][0] == "moyenne"                # raccourci + dossier caché
+    assert {p.name for p in res.risky} == {"autorun.inf", "Documents.lnk", "Vacances.lnk", "setup.exe"}
+    assert res.files_seen == 6 and not res.truncated

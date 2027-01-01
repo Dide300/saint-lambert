@@ -13,8 +13,9 @@ from pathlib import Path
 import pystray
 from PIL import Image
 
-from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, updater
-from .analyzer import Analyzer, Report
+from . import APP_NAME, alerts, config, defender, persistence, posture, privacy, quarantine, software, updater
+from . import usb_watch
+from .analyzer import Analyzer, Finding, Report
 from .icon_art import draw_shield
 from .paths import FROZEN, IS_WINDOWS, launch
 from .watcher import FolderWatcher
@@ -211,6 +212,81 @@ class TrayApp:
             except Exception as e:
                 self.analyzer.log.exception("Surveillance caméra/micro : %s", e)
 
+    # ---------------------------------------------------------------- clés USB
+    def _usb_loop(self):
+        watcher = usb_watch.DriveWatcher()
+        while not self._stop.wait(3):
+            try:
+                new = watcher.poll()
+            except Exception as e:
+                self.analyzer.log.warning("Détection des clés USB : %s", e)
+                continue
+            if self.cfg.get("usb_watch", True):
+                for letter in new:
+                    self._bg(lambda l=letter: self._scan_usb(l))
+
+    def _scan_usb(self, letter: str):
+        label = usb_watch.volume_label(letter)
+        name = f"« {label} » ({letter}:)" if label else f"{letter}:"
+        self.analyzer.log.info("Clé USB branchée : %s", name)
+        self._notify("Clé USB", f"{name} branchée : analyse en cours…")
+        res = usb_watch.inspect(f"{letter}:\\")
+        problems = 0
+        for path, sev, detail in res.findings:
+            rep = Report(path=path, findings=[Finding("Clé USB", sev, detail)])
+            self.analyzer._record(rep)
+            self._on_watch_report(rep)
+            problems += 1
+        for f in res.risky:
+            rep = self.analyzer.analyze_file(f)
+            if rep.verdict != "propre":
+                problems += 1
+                self._on_watch_report(rep)
+        threats = []
+        if self.cfg.get("usb_defender_scan", True):
+            d = defender.scan_path(f"{letter}:\\", timeout=3600)
+            if d.is_threat:
+                threats = d.threats
+                problems += 1
+                alerts.add("file", f"Defender a trouvé une menace sur {name}", ", ".join(d.threats) +
+                           "\nDefender l'a déjà isolée.", f"usb-{letter}-" + ",".join(d.threats),
+                           {"path": "", "sha256": "", "verdict": "malveillant",
+                            "findings": [{"source": "Defender", "severity": "élevée", "detail": ", ".join(d.threats)}]})
+                self._open_alerts()
+            elif d.status != "propre":
+                self.analyzer.log.warning("Analyse Defender de %s : %s", name, d.detail)
+        more = " (analyse partielle : clé très remplie)" if res.truncated else ""
+        summary = (f"{name} : {res.files_seen} fichiers, {len(res.risky)} programme(s) ou script(s) vérifié(s)"
+                   f"{' + Defender' if self.cfg.get('usb_defender_scan', True) else ''}{more}")
+        self.analyzer.log.info("Clé USB analysée — %s — %s", summary, f"{problems} problème(s)" if problems else "rien à signaler")
+        if problems:
+            self._notify("Clé USB", f"{name} : {problems} élément(s) à vérifier" +
+                         (f" — Defender : {', '.join(threats)}" if threats else ""))
+        elif self.cfg.get("usb_notify_clean", True):
+            self._notify("Clé USB", f"{summary}\nRien à signaler.")
+
+    # ---------------------------------------------------------------- logiciels obsolètes
+    def _software_loop(self):
+        if self._stop.wait(600):
+            return
+        while not self._stop.is_set():
+            if self.cfg.get("software_check", True):
+                last = software.load_last()
+                if last is None or time.time() - last[1] > 20 * 3600:
+                    try:
+                        before = {k.id for k in last[0]} if last else set()
+                        pkgs = software.list_upgrades(self.cfg.get("software_ignored", []))
+                        fresh = [k for k in pkgs if k.id not in before]
+                        self.analyzer.log.info("Logiciels : %d mise(s) à jour disponible(s)", len(pkgs))
+                        if fresh:
+                            names = ", ".join(k.name for k in fresh[:3]) + ("…" if len(fresh) > 3 else "")
+                            self._notify("Logiciels", f"{len(pkgs)} logiciel(s) à mettre à jour : {names}\n"
+                                                      "Réglages → Logiciels")
+                    except Exception as e:
+                        self.analyzer.log.warning("Vérification des logiciels : %s", e)
+            if self._stop.wait(3600):
+                return
+
     # ---------------------------------------------------------------- bilan de sécurité
     def _posture_loop(self):
         if self._stop.wait(300):       # laisse Windows finir de démarrer
@@ -332,7 +408,7 @@ class TrayApp:
             self.watcher.start()
         self._refresh()
         for target in (self._config_loop, self._persistence_loop, self._update_loop, self._privacy_loop,
-                       self._posture_loop):
+                       self._posture_loop, self._usb_loop, self._software_loop):
             threading.Thread(target=target, daemon=True).start()
         self.analyzer.log.info("%s démarré", APP_NAME)
         if self.n_alerts:

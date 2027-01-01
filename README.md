@@ -66,7 +66,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 
 | Page | Contenu |
 |---|---|
-| **Bilan de sécurité** | 11 points de contrôle de Windows (Defender, mises à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
+| **Bilan de sécurité** | 12 points de contrôle de Windows (Defender, mises à jour, logiciels à jour, pare-feu, UAC, compte standard, intégrité de la mémoire, LSA, Secure Boot, BitLocker, SmartScreen, DNS4EU), score et bouton de correction pour chaque point |
 | **Saint-Lambert** | Surveillance des téléchargements, quarantaine automatique, surveillance du démarrage, MalwareBazaar (clé + bouton Tester), règles YARA (dont YARA-Forge), démarrage avec Windows, menu Envoyer vers. Les changements sont **enregistrés immédiatement**. |
 | **Defender** | État de la protection, mise à jour des signatures, protection réseau, PUA, cloud renforcé, échantillons, notifications, anti-ransomware (Désactivé / Audit / Activé), autoriser une application, profil complet ou restauration |
 | **Règles ASR** | Les 16 règles, chacune réglable sur Désactivé / Audit / Activé, plus un bouton « Tout selon la recommandation » |
@@ -74,6 +74,7 @@ Double-cliquez sur le bouclier dans la zone de notification, ou ouvrez **Saint-L
 | **Démarrage** | Tout ce qui se lance avec Windows (registre Run, dossiers Démarrage, tâches planifiées, services, extensions de navigateur) ; désactiver / réactiver |
 | **Caméra et micro** | Qui les a utilisés et quand ; couper la caméra (périphérique désactivé) ou bloquer caméra et micro pour tous les programmes ; programmes autorisés |
 | **Navigation** | DNS4EU (Union européenne) : refuse les sites dangereux ; « Box », « DNS4EU » ou « DNS4EU + anti-pub », une demande administrateur, test automatique de la connexion |
+| **Logiciels** | Mises à jour disponibles d'après winget ; tout mettre à jour, mettre à jour la sélection, ignorer un logiciel ; vérification quotidienne |
 | **Quarantaine** | Fichiers isolés (restaurer, supprimer définitivement) et fichiers que vous avez autorisés |
 | **Historique** | Toutes les analyses, avec un filtre « alertes seulement » et le détail au double-clic |
 
@@ -98,6 +99,7 @@ La première page des réglages vérifie les protections de Windows, **sans droi
 |---|---|
 | Antivirus | Defender actif, temps réel, protection contre les falsifications, signatures de moins de 3 jours |
 | Mises à jour Windows | Dernière mise à jour installée (hors signatures Defender), redémarrage en attente, mises à jour en pause |
+| Logiciels à jour | Mises à jour disponibles d'après winget (page Logiciels) |
 | Pare-feu | Profils domaine, privé et public (un pare-feu tiers déclaré est accepté) |
 | Contrôle des comptes (UAC) | Activé, demande pour les administrateurs, bureau sécurisé |
 | Compte au quotidien | Compte standard plutôt qu'administrateur |
@@ -108,6 +110,20 @@ La première page des réglages vérifie les protections de Windows, **sans droi
 | DNS4EU | Navigation protégée active |
 
 La barre des tâches refait ce bilan **toutes les 6 heures**. Si un point correct se dégrade (pare-feu coupé, Defender désactivé, DNS4EU remplacé…), une alerte s'ouvre. Elle se ferme toute seule une fois le point corrigé.
+
+### Clés USB et disques externes
+
+Dès qu'une clé USB, une carte SD ou un disque externe est branché :
+
+1. **Pièges des virus USB :** `autorun.inf`, raccourcis qui lancent `cmd`, PowerShell, `rundll32`, `mshta`…, raccourcis à côté d'un dossier caché (le ver cache les vrais fichiers et les remplace par des raccourcis piégés).
+2. **Programmes et scripts** (`.exe`, `.dll`, `.bat`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.msi`, archives…) : mêmes vérifications que les téléchargements.
+3. **Analyse Defender** de toute la clé (option, activée par défaut).
+
+Rien n'est lancé depuis la clé. Réglages : page Saint-Lambert → « Clés USB et disques externes ».
+
+### Logiciels à jour (winget)
+
+La page **Logiciels** liste les mises à jour disponibles d'après winget et les installe en silence, une par une. Si un installateur a besoin des droits administrateur, Windows demande lui-même le mot de passe. Saint-Lambert vérifie chaque jour et prévient quand de nouvelles mises à jour apparaissent.
 
 ### Caméra et micro
 
@@ -144,6 +160,7 @@ saintlambert-cli scan fichier.zip --no-defender --json
 saintlambert-cli hash setup.exe
 saintlambert-cli rules
 saintlambert-cli posture          # bilan de sécurité
+saintlambert-cli software         # logiciels à mettre à jour
 ```
 
 Code de sortie de `scan` : 0 si tout est propre, 1 si au moins un élément est à vérifier.

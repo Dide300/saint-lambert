@@ -107,6 +107,22 @@ def cmd_posture(a, cfg):
     return 0 if ok == total else 1
 
 
+def cmd_software(a, cfg):
+    from . import software
+    if a.raw:
+        p = software._run(["upgrade", *software.COMMON], timeout=240)
+        print(software._decode(p.stdout))
+        return 0
+    pkgs = software.list_upgrades(cfg.get("software_ignored", []))
+    if not pkgs:
+        print("Tous les logiciels suivis par winget sont à jour.")
+        return 0
+    print(f"{len(pkgs)} mise(s) à jour disponible(s) :\n")
+    for k in pkgs:
+        print(f"  {k.name}  [{k.id}]  {k.version} -> {k.available}")
+    return 1
+
+
 def setup_user(argv) -> int:
     """Réglages propres à l'utilisateur (appelé par l'installateur, sans droits élevés)."""
     from . import autostart
@@ -162,6 +178,10 @@ def main(argv=None) -> int:
     b = sub.add_parser("posture", help="bilan de sécurité de Windows")
     b.add_argument("--raw", action="store_true", help="afficher les valeurs brutes lues")
     b.set_defaults(fn=cmd_posture, pause=False)
+
+    sw = sub.add_parser("software", help="logiciels à mettre à jour (winget)")
+    sw.add_argument("--raw", action="store_true", help="afficher la sortie brute de winget")
+    sw.set_defaults(fn=cmd_software, pause=False)
 
     a = ap.parse_args(argv)
     code = a.fn(a, config.load())

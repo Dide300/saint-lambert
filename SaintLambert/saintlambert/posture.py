@@ -31,7 +31,7 @@ STATUS_LABEL = {OK: "Correct", WARN: "À améliorer", BAD: "À corriger", UNKNOW
 # Points surveillés par la barre des tâches : une dégradation crée une alerte.
 WATCHED = ("defender", "firewall", "uac", "hvci", "secureboot", "bitlocker", "smartscreen", "dns")
 
-ORDER = ("defender", "updates", "firewall", "uac", "account", "hvci", "lsa", "secureboot", "bitlocker",
+ORDER = ("defender", "updates", "software", "firewall", "uac", "account", "hvci", "lsa", "secureboot", "bitlocker",
          "smartscreen", "dns")
 
 
@@ -142,6 +142,7 @@ DEMO_RAW = {
                  {"name": "Public", "enabled": "True"}],
     "uac": {"lua": 1, "admin": 5, "user": 3, "secure": 1}, "user_is_admin": False, "smartscreen": "Warn",
     "wu_last": "2026-12-10T18:00:00Z", "reboot_pending": False, "dns_mode": "protective",
+    "software": {"count": 3, "names": ["Mozilla Firefox", "7-Zip", "Docker Desktop"]},
 }
 
 
@@ -161,6 +162,13 @@ def read_raw(with_dns: bool = True) -> dict:
         raw = json.loads(_ps(_READ) or "{}")
     except (json.JSONDecodeError, OSError, subprocess.TimeoutExpired):
         raw = {}
+    try:
+        from . import software
+        last = software.load_last()
+        if last is not None:
+            raw["software"] = {"count": len(last[0]), "names": [k.name for k in last[0]][:5], "date": last[1]}
+    except Exception:
+        pass
     if with_dns:
         try:
             from . import dns_protect
@@ -244,6 +252,20 @@ def _updates(raw: dict, now: datetime) -> Check:
         return Check("updates", t, WARN, f"Dernière mise à jour {when} (Microsoft en publie une par mois). "
                      f"Windows {ver}.", *action)
     return Check("updates", t, OK, f"Dernière mise à jour installée {when}. Windows {ver}.".strip())
+
+
+def _software(raw: dict) -> Check:
+    t = "Logiciels à jour"
+    sw = raw.get("software")
+    act = ("page:software", "Voir")
+    if not sw:
+        return Check("software", t, UNKNOWN, "Pas encore vérifié (page Logiciels).", "page:software", "Vérifier")
+    n = int(sw.get("count", 0))
+    if n == 0:
+        return Check("software", t, OK, "Tous les logiciels suivis par winget sont à jour.")
+    names = ", ".join(sw.get("names", [])[:3]) + ("…" if n > 3 else "")
+    return Check("software", t, WARN, f"{n} logiciel{'s' if n > 1 else ''} à mettre à jour : {names}. Les failles "
+                 "des logiciels non mis à jour sont la première porte d'entrée des attaques.", *act)
 
 
 def _firewall(raw: dict) -> Check:
@@ -387,9 +409,12 @@ def _dns(raw: dict) -> Check:
 
 def evaluate(raw: dict, now: datetime | None = None) -> Report:
     now = now or datetime.now(timezone.utc)
-    checks = [_defender(raw), _updates(raw, now), _firewall(raw), _uac(raw), _account(raw), _hvci(raw), _lsa(raw),
+    checks = [_defender(raw), _updates(raw, now), _software(raw), _firewall(raw), _uac(raw), _account(raw), _hvci(raw), _lsa(raw),
               _secureboot(raw), _bitlocker(raw), _smartscreen(raw), _dns(raw)]
-    win = " ".join(str(x) for x in (raw.get("product"), raw.get("display_version")) if x)
+    product = str(raw.get("product") or "")
+    if _int(raw.get("build"), 0) >= 22000:   # Windows 11 garde « Windows 10 » dans ProductName (registre jamais mis à jour)
+        product = product.replace("Windows 10", "Windows 11")
+    win = " ".join(str(x) for x in (product, raw.get("display_version")) if x)
     return Report(checks, time.time(), win)
 
 

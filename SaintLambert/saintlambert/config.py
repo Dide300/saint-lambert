@@ -51,6 +51,12 @@ DEFAULTS: dict = {
     # --- 1.5 : bilan de sécurité
     "posture_watch": True,             # refaire le bilan toutes les 6 h et alerter si un point se dégrade
     "posture_interval_h": 6,
+    # --- 1.6 : clés USB et logiciels obsolètes
+    "usb_watch": True,                 # analyser automatiquement les clés USB et disques externes branchés
+    "usb_defender_scan": True,         # + analyse Defender de toute la clé
+    "usb_notify_clean": True,          # prévenir aussi quand la clé est saine
+    "software_check": True,            # chercher chaque jour les logiciels à mettre à jour (winget)
+    "software_ignored": [],            # identifiants winget à ne plus proposer
 }
 
 
