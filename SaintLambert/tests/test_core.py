@@ -1040,3 +1040,25 @@ def test_backup_default_sources_and_lock_pid():
     for p in b.default_sources():                     # Documents, Images, Bureau à leur vrai emplacement (Windows)
         assert os.path.isdir(p)
     assert b._pid_alive(os.getpid()) and not b._pid_alive(0)
+
+
+def test_defender_asr_lsass_french_message():
+    """Message réel de Windows en français (apostrophe typographique, rôles inversés pour la règle LSASS)."""
+    from saintlambert import defender_watch as d
+    msg = ("Microsoft Defender exploit Guard a bloqué une opération qui n\u2019est pas autorisée par votre administrateur\n"
+           "   ID : 9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2\n"
+           "   Durée de détection : 2027-01-01T21:46:12.361Z\n"
+           "   Utilisateur : AUTORITE NT\\Système\n"
+           "   Chemin d\u2019accès : C:\\Windows\\System32\\svchost.exe\n"
+           "   Nom du processus :  C:\\Windows\\System32\\lsass.exe\n"
+           "   Ligne de commande cible : C:\\WINDOWS\\system32\\svchost.exe -k LocalSystemNetworkRestricted -p -s SysMain\n"
+           "   Ligne de commande parents : \n")
+    f = d.interpret(d.Event(10, 1121, "", msg))
+    assert f.kind == "blocked" and f.data["process"] == "C:\\Windows\\System32\\svchost.exe"
+    assert f.data["path"].endswith("lsass.exe") and f.data["windows"] is True
+    assert "svchost.exe (service SysMain)" in f.title and "LSASS" in f.title
+    # Autre règle ASR, programme hors de Windows : le nom de la règle est donné
+    msg2 = ("   ID : d4f940ab-401b-4efc-aadc-ad5f3c50688a\n   Chemin d\u2019accès : C:\\Users\\x\\doc.docm\n"
+            "   Nom du processus : C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE\n")
+    f2 = d.interpret(d.Event(11, 1121, "", msg2))
+    assert "WINWORD.EXE" in f2.title and f2.data["windows"] is False and "règle ASR" in f2.title

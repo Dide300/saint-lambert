@@ -77,8 +77,20 @@ def _field(msg: str, *names: str) -> str:
     return ""
 
 
+LSASS_RULE = "9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2"
+
+
+def _rule_name(guid: str) -> str:
+    try:
+        from .defender_control import ASR_RULES
+        return next((name for g, name, _, _ in ASR_RULES if g == guid), "")
+    except Exception:
+        return ""
+
+
 def interpret(ev: Event) -> Finding | None:
-    msg = ev.message or ""
+    # Windows en français écrit « Chemin d’accès » avec une apostrophe typographique : on uniformise
+    msg = (ev.message or "").replace("\u2019", "'").replace("\u00a0", " ")
     if ev.id == 5007:
         m = _EXCL.search(msg)
         if m:
@@ -111,16 +123,33 @@ def interpret(ev: Event) -> Finding | None:
     if ev.id in (1121, 1123):
         proc = _field(msg, "Process Name", "Nom du processus", "Nom de processus")
         target = _field(msg, "Path", "Chemin d'accès", "Chemin")
+        rule = _field(msg, "ID").strip("{} ").lower()
+        cmd = _field(msg, "Target Commandline", "Ligne de commande cible")
+        if ev.id == 1121 and rule == LSASS_RULE and target:
+            # Règle LSASS : « Nom du processus » est la cible (lsass.exe), « Chemin » est le programme fautif
+            proc, target = target, proc
         if not proc and target.lower().endswith(".exe"):
             proc, target = target, ""
         name = re.split(r"[\\/]", proc)[-1] if proc else "un programme"
+        svc = re.search(r"\s-s\s+(\S+)", cmd or "")
+        if svc and name.lower() == "svchost.exe":
+            name = f"{name} (service {svc.group(1)})"
+        windows = proc.lower().startswith("c:\\windows\\")
         if ev.id == 1121:
-            title = f"Defender a bloqué une action suspecte de {name} (règle ASR)"
+            rname = _rule_name(rule)
+            if rule == LSASS_RULE:
+                title = f"Defender a empêché {name} de lire la mémoire des mots de passe (LSASS)"
+            else:
+                title = f"Defender a bloqué une action de {name} (règle ASR{' « ' + rname + ' »' if rname else ''})"
+            detail = proc + (f"\nCible : {target}" if target else "")
+            if windows:
+                detail += "\nC'est un composant de Windows : blocage sans danger, noté dans l'historique."
         else:
             title = f"Protection anti-rançongiciel : {name} a été empêché de modifier vos dossiers"
-        detail = proc + (f"\nFichier visé : {target}" if target else "")
+            detail = proc + (f"\nFichier visé : {target}" if target else "")
         return Finding("blocked", title, detail, "moyenne",
-                       data={"process": proc, "path": target, "event": ev.id, "pattern": cfa_pattern(proc) if proc else ""})
+                       data={"process": proc, "path": target, "event": ev.id, "rule": rule, "windows": windows,
+                             "pattern": cfa_pattern(proc) if proc else ""})
     if ev.id in (1116, 1117):
         name = _field(msg, "Name", "Nom")
         path = re.sub(r"^(file|containerfile|process):_", "", _field(msg, "Path", "Chemin"), flags=re.I)

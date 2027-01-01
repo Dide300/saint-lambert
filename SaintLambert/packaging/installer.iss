@@ -2,7 +2,7 @@
 ; Compilé par build.ps1 (ISCC.exe /DAppVersion=x.y.z installer.iss)
 
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "2.0.1"
 #endif
 
 [Setup]

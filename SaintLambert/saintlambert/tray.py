@@ -287,8 +287,10 @@ class TrayApp:
                                               {"kind": "blocked", "event": ev.id, "time": ev.time, **f.data}):
                                     self._notify("Defender", f.title[:250])
                                     self._open_alerts()
-                            else:
+                            elif ev.id == 1121 and not f.data.get("windows"):
                                 self._notify("Defender", f"{f.title}\n{f.detail}"[:250])
+                            # Composant de Windows bloqué par une règle ASR (ex. SysMain et LSASS) : fausse alerte
+                            # connue, notée dans le journal et le rapport, sans notification.
                             continue
                         key = f"def|{f.kind}|{f.data.get('name', '')}|{f.data.get('path', '') or f.detail}"
                         if alerts.add("defender", f.title, f.detail, key, {"kind": f.kind, "event": ev.id,

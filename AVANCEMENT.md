@@ -11,7 +11,7 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 |---|---|
 | AVG | Désinstallé. Defender est l'antivirus principal (mode Normal) |
 | Defender épuré | Appliqué le 07/12 : temps réel, cloud « High », PUA, protection réseau **activée**, 16 règles ASR, anti-ransomware **Activé**, protection contre les falsifications activée |
-| Saint-Lambert | **1.9.4** installée et vérifiée le 01/01/2027. **2.0.0** prête à publier (sauvegarde chiffrée sur disque externe) |
+| Saint-Lambert | **2.0.0** publiée le 01/01/2027 (sauvegarde chiffrée). **2.0.1** prête à publier (alertes ASR : bon programme affiché, composants de Windows sans notification) |
 | Anti-intrusion | ✅ Journal de Defender lisible depuis le compte standard (repère posé à l'événement 4289). Bilan : **14/15** (01/01/2027, 19:31) : Assistance à distance désactivée ; reste seulement les logiciels à mettre à jour (reporté) |
 | Pilotes | ✅ À jour le 01/01/2027 : BIOS ASUS FX706LI 310 (dernière version), NVIDIA GTX 1650 Ti 32.0.16.1062 (juin 2026), **Intel UHD Graphics 31.0.101.2146** (décembre 2026, au lieu de 26.20.100.7985 de mars 2020), aucun pilote en attente dans Windows Update |
 | Rapport hebdomadaire | ✅ Premier rapport généré le 01/01/2027 : 11/12, 0 alerte, 6 fichiers sains, 11 programmes appris par la surveillance réseau, 8 logiciels à mettre à jour (Paint.NET déjà fait) |
@@ -27,6 +27,14 @@ Dépôt : https://github.com/Dide300/saint-lambert (public) · Sources sur le PC
 ---
 
 ## Historique des versions
+
+### 2.0.1 — 01/01/2027
+- **Alertes « règle ASR » corrigées** (signalé par Serge : deux alertes « action suspecte de lsass.exe » à 22:15 et 22:46) :
+  - C'était le service Windows **SysMain** (`svchost.exe -s SysMain`) qui touchait la mémoire de LSASS : fausse alerte connue de la règle « Vol de mots de passe (LSASS) », que Defender a bloquée sans gêner Windows.
+  - Windows en français écrit `Chemin d’accès` avec une apostrophe typographique : Saint-Lambert ne lisait pas ce champ. Corrigé, y compris pour les blocages de l'anti-rançongiciel.
+  - Pour la règle LSASS, Defender inverse les rôles (« Nom du processus » = lsass.exe, la cible ; « Chemin d'accès » = le programme fautif). Saint-Lambert affiche désormais le bon programme, avec le nom du service pour `svchost.exe`, et le nom de la règle ASR pour les autres règles.
+  - Un composant de Windows (`C:\Windows\…`) bloqué par une règle ASR est noté dans l'historique et le rapport, **sans notification**. Un programme hors de Windows déclenche toujours une notification.
+- 59 tests automatiques, dont le message réel de Windows en français.
 
 ### 2.0.0 — 01/01/2027
 - **Sauvegarde intégrée** (nouvelle page « Sauvegarde », juste après le bilan) :
